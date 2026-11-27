@@ -24,6 +24,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
+import { readBrowserClientSettings } from "../clientPersistenceStorage";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -32,8 +33,13 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import * as atomCommands from "../state/use-atom-command";
 import { issueEnvironment } from "../state/issues";
@@ -44,8 +50,10 @@ import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { LabsSettingsPanel } from "./settings/LabsSettingsPanel";
+import { SettingsScopeProvider } from "./settings/SettingsScopeContext";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { SidebarProvider } from "./ui/sidebar";
+import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -59,6 +67,7 @@ vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../state/use-atom-command", async (original) => {
   const actual = await original<typeof atomCommands>();
@@ -279,6 +288,164 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+it("shows the thread branch and machine in flat cards and folders according to independent Labs preferences", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  const storageKey = "t3code:client-settings:v1";
+  const previousStorage = localStorage.getItem(storageKey);
+  stack.defer(() => {
+    __setClientSettingsForTests(previousSettings);
+    if (previousStorage === null) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, previousStorage);
+  });
+  localStorage.setItem(storageKey, "{}");
+  __setClientSettingsForTests(readBrowserClientSettings()!);
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+
+  const web = project("web");
+  const remote = { ...project("remote"), environmentId: EnvironmentId.make("unlabeled") };
+  const threads = [
+    { ...threadShell(web.id, 0), branch: "fix/sidebar-branch" },
+    { ...threadShell(web.id, 1), branch: null },
+    { ...threadShell(remote.id, 2), environmentId: remote.environmentId, branch: "main" },
+    { ...threadShell(web.id, 3), branch: "fix/pinned", pinnedAt: "2026-01-02T00:00:00.000Z" },
+  ];
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([web.environmentId, remote.environmentId]);
+  vi.mocked(useProjects).mockReturnValue([web, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: web.environmentId, label: "Example Mac" },
+  ]);
+  vi.mocked(useThreadRunningTerminalIds).mockImplementation(({ threadId }) =>
+    threadId === threads[1]!.id ? ["running-terminal"] : [],
+  );
+  stack.defer(() => {
+    vi.mocked(useConnectedEnvironmentIds).mockRestore();
+    vi.mocked(useProjects).mockRestore();
+    vi.mocked(useQuietThreadShells).mockRestore();
+    vi.mocked(useEnvironmentIdentities).mockRestore();
+    vi.mocked(useThreadRunningTerminalIds).mockRestore();
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <SidebarFrame collapsible="none" className="shrink-0">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarFrame>
+      <SettingsScopeProvider search={{}} onChange={() => {}}>
+        <LabsSettingsPanel />
+      </SettingsScopeProvider>
+    </SidebarProvider>,
+    { router: "/settings/labs" },
+  );
+
+  const branchSwitch = screen.getByRole("switch", { name: "Show branch name" });
+  const machineSwitch = screen.getByRole("switch", { name: "Show machine name" });
+  const card = (index: number) =>
+    screen.getByText(`Thread ${index}`, { exact: true }).first().element().closest("li")!;
+  await expect.element(branchSwitch).toBeChecked();
+  await expect.element(machineSwitch).not.toBeChecked();
+  expect(card(0).textContent).toContain("fix/sidebar-branch");
+  expect(card(0).textContent).not.toContain("Example Mac");
+  expect(card(1).textContent).not.toMatch(/Example Mac|fix\/sidebar-branch/);
+  const height = card(0).getBoundingClientRect().height;
+  const badge = screen.getByTestId("sidebar-terminal-status-thread-1");
+  await expect.element(badge).toBeVisible();
+  const badgeLeft =
+    badge.element().getBoundingClientRect().left - card(1).getBoundingClientRect().left;
+
+  await userEvent.click(machineSwitch);
+  await vi.waitFor(() => {
+    expect(card(0).textContent).toMatch(/fix\/sidebar-branch.*Example Mac/);
+    expect(card(1).textContent).toContain("Example Mac");
+    expect(card(2).textContent).toContain("main");
+    expect(card(2).textContent).not.toContain("Example Mac");
+    expect(readBrowserClientSettings()).toMatchObject({
+      sidebarShowBranchName: true,
+      sidebarShowMachineName: true,
+    });
+  });
+
+  await userEvent.click(branchSwitch);
+  await vi.waitFor(() => {
+    expect(card(0).textContent).toContain("Example Mac");
+    expect(card(0).textContent).not.toContain("fix/sidebar-branch");
+    expect(card(2).textContent).not.toMatch(/Example Mac|main/);
+    expect(readBrowserClientSettings()).toMatchObject({
+      sidebarShowBranchName: false,
+      sidebarShowMachineName: true,
+    });
+  });
+
+  await userEvent.click(machineSwitch);
+  await vi.waitFor(() => {
+    expect(card(0).textContent).not.toMatch(/Example Mac|fix\/sidebar-branch/);
+    expect(card(0).getBoundingClientRect().height).toBe(height);
+    expect(
+      badge.element().getBoundingClientRect().left - card(1).getBoundingClientRect().left,
+    ).toBe(badgeLeft);
+    expect(readBrowserClientSettings()).toMatchObject({
+      sidebarShowBranchName: false,
+      sidebarShowMachineName: false,
+    });
+  });
+
+  const groupSwitch = screen.getByRole("switch", { name: "Boring sidebar (group by project)" });
+  const multilineSwitch = screen.getByRole("switch", { name: "Two-line folder rows" });
+  const groupSetting = groupSwitch.element().closest('[data-slot="settings-row"]');
+  expect(groupSetting).toContainElement(branchSwitch.element());
+  expect(groupSetting).toContainElement(machineSwitch.element());
+  await userEvent.click(groupSwitch);
+  await userEvent.click(multilineSwitch);
+  await userEvent.click(branchSwitch);
+  const folder = screen.getByTestId("sidebar-row-folder").filter({ hasText: "Thread 0" });
+  const title = folder.getByText("Thread 0", { exact: true });
+  const branch = folder.getByText("fix/sidebar-branch");
+  const machine = folder.getByText("Example Mac");
+  const pinned = screen.getByTestId("sidebar-row-card").filter({ hasText: "Thread 3" });
+  const bounds = (element: { element: () => Element }) => element.element().getBoundingClientRect();
+  await expect.element(branch).toBeVisible();
+  await expect.element(machine).not.toBeInTheDocument();
+  await expect.element(pinned.getByText("fix/pinned")).toBeVisible();
+  const folderHeight = bounds(folder).height;
+  expect(bounds(branch).top).toBeGreaterThan(bounds(title).bottom);
+
+  await userEvent.click(machineSwitch);
+  await expect.element(machine).toBeVisible();
+  expect(bounds(branch).left).toBeLessThan(bounds(machine).left);
+  expect(bounds(branch).top).toBe(bounds(machine).top);
+  await expect.element(pinned.getByText("Example Mac")).toBeVisible();
+
+  await userEvent.click(branchSwitch);
+  await expect.element(branch).not.toBeInTheDocument();
+  await expect.element(machine).toBeVisible();
+  await userEvent.click(machineSwitch);
+  await expect.element(machine).not.toBeInTheDocument();
+  expect(bounds(folder).height).toBe(folderHeight);
+  await expect.element(badge).toBeVisible();
+
+  await userEvent.click(multilineSwitch);
+  expect(bounds(folder).height).toBeLessThan(folderHeight);
+  const singleLineHeight = bounds(folder).height;
+  await userEvent.click(branchSwitch);
+  await expect.element(branch).toBeVisible();
+  await userEvent.click(machineSwitch);
+  await expect.element(machine).toBeVisible();
+  expect(bounds(branch).left).toBeGreaterThan(bounds(title).left);
+  expect(bounds(machine).left).toBeGreaterThan(bounds(branch).left);
+  expect(bounds(branch).top).toBeLessThan(bounds(title).bottom);
+  expect(bounds(machine).top).toBe(bounds(branch).top);
+  expect(bounds(folder).height).toBe(singleLineHeight);
+  await expect.element(badge).toBeVisible();
+
+  await userEvent.click(groupSwitch);
+  const flatCard = screen.getByTestId("sidebar-row-card").filter({ hasText: "Thread 0" });
+  await expect.element(flatCard.getByText("fix/sidebar-branch")).toBeVisible();
+  await expect.element(flatCard.getByText("Example Mac")).toBeVisible();
+});
 
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads

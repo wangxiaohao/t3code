@@ -73,11 +73,10 @@ function BoringSidebarRow() {
         />
       }
     >
-      {settings.boringSidebarEnabled ? (
-        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
-          <BoringSidebarMultilineRow />
-        </div>
-      ) : null}
+      <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+        {settings.boringSidebarEnabled ? <BoringSidebarMultilineRow /> : null}
+        <SidebarThreadDetailsRows />
+      </div>
     </SettingsRow>
   );
 }
@@ -92,9 +91,7 @@ function BoringSidebarMultilineRow() {
       {...searchableSetting("boring-sidebar-multiline")}
       devicePreference
       className="px-0 py-2 sm:px-0"
-      description={gt(
-        "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
-      )}
+      description={gt("Show folder threads on two lines, with the title above the details.")}
       control={
         <Switch
           checked={settings.boringSidebarMultilineRows}
@@ -105,6 +102,45 @@ function BoringSidebarMultilineRow() {
         />
       }
     />
+  );
+}
+
+function SidebarThreadDetailsRows() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const branchSetting = searchableSetting("sidebar-show-branch-name");
+  const machineSetting = searchableSetting("sidebar-show-machine-name");
+  return (
+    <>
+      <SettingsRow
+        {...branchSetting}
+        devicePreference
+        className="px-0 py-2 sm:px-0"
+        description={gt("Show the Git branch in sidebar thread rows.")}
+        control={
+          <Switch
+            checked={settings.sidebarShowBranchName}
+            onCheckedChange={(checked) => updateSettings({ sidebarShowBranchName: checked })}
+            aria-label={branchSetting.title}
+          />
+        }
+      />
+      <SettingsRow
+        {...machineSetting}
+        devicePreference
+        className="px-0 py-2 sm:px-0"
+        description={gt("Show the computer name in sidebar thread rows.")}
+        control={
+          <Switch
+            checked={settings.sidebarShowMachineName}
+            onCheckedChange={(checked) => updateSettings({ sidebarShowMachineName: checked })}
+            aria-label={machineSetting.title}
+          />
+        }
+      />
+    </>
   );
 }
 

@@ -520,6 +520,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
+  {
+    id: "sidebar-show-branch-name",
+    title: msg("Show branch name"),
+    to: "/settings/labs",
+  },
+  {
+    id: "sidebar-show-machine-name",
+    title: msg("Show machine name"),
+    to: "/settings/labs",
+  },
 
   {
     id: "tool-call-visibility",

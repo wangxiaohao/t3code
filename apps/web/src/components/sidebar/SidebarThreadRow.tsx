@@ -79,6 +79,7 @@ import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
+import { useClientSettings } from "../../hooks/useSettings";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
@@ -604,7 +605,7 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
-  // "folder-multiline" adds the card's environment and PR line under it.
+  // "folder-multiline" adds a line for the labels and badges under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
@@ -659,6 +660,49 @@ type SidebarThreadRowProps = {
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
 };
+
+function SidebarThreadMetaLabels({
+  branch,
+  environmentLabel,
+  environmentMachine,
+  inline,
+}: {
+  branch: string | null;
+  environmentLabel: string | null;
+  environmentMachine: EnvironmentMachineKind;
+  inline: boolean;
+}) {
+  const showBranch = useClientSettings((settings) => settings.sidebarShowBranchName);
+  const showMachine = useClientSettings((settings) => settings.sidebarShowMachineName);
+  const branchLabel = showBranch ? branch : null;
+  const machineLabel = showMachine ? environmentLabel : null;
+  if (inline && branchLabel === null && machineLabel === null) return null;
+  return (
+    <span
+      className={cn(
+        "flex min-w-0 items-center gap-1.5",
+        inline ? "max-w-2/5 text-secondary-label text-xs" : "flex-1",
+      )}
+    >
+      {branchLabel !== null ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <GitBranchIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+          <span className="truncate">{branchLabel}</span>
+        </span>
+      ) : null}
+      {machineLabel !== null ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <EnvironmentMachineIcon
+            aria-hidden
+            kind={environmentMachine}
+            className="size-3.5 shrink-0 text-icon-muted"
+          />
+          <span className="truncate">{machineLabel}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
@@ -1284,27 +1328,25 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : null;
 
   const diff = latestRunDiff(thread);
-  // Only the trailing icons would remain, so the row moves them to the title line instead.
+  const metaLabels = (
+    <SidebarThreadMetaLabels
+      branch={checkoutThread.branch}
+      environmentLabel={props.environmentLabel}
+      environmentMachine={props.environmentMachine}
+      inline={variant === "folder"}
+    />
+  );
+  // Base the second line on available metadata so hiding labels keeps the row height.
   const metaLineEmpty =
     props.environmentLabel === null &&
+    checkoutThread.branch === null &&
     prBadge === null &&
     issueBadge === null &&
     diff === null &&
     runningTerminalIds.length === 0;
   const metaLine = metaLineEmpty ? null : (
-    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-      {props.environmentLabel !== null ? (
-        <>
-          <EnvironmentMachineIcon
-            aria-hidden
-            kind={props.environmentMachine}
-            className="size-3.5 shrink-0 text-icon-muted"
-          />
-          <span className="min-w-0 flex-1 truncate">{props.environmentLabel}</span>
-        </>
-      ) : (
-        <span className="flex-1" />
-      )}
+    <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+      {metaLabels}
       {terminalStatusIcon}
       {prBadge}
       {issueBadge}
@@ -1396,6 +1438,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
               {draftIndicator}
               {title}
+              {variant === "folder" && !isRenaming ? metaLabels : null}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}

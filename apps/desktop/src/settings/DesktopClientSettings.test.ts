@@ -64,6 +64,8 @@ const clientSettings: ClientSettings = {
   sidebarThreadSortOrder: "created_at",
   boringSidebarEnabled: false,
   boringSidebarMultilineRows: false,
+  sidebarShowBranchName: false,
+  sidebarShowMachineName: true,
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
   sidebarWorkingShelfEnabled: false,
@@ -138,6 +140,7 @@ describe("DesktopClientSettings", () => {
           yield* decodeClientSettingsJson(yield* fileSystem.readFileString(linkedSettingsPath)),
           clientSettings,
         );
+        assert.deepEqual(yield* settings.get, Option.some(clientSettings));
       }),
     ),
   );
@@ -235,6 +238,8 @@ describe("DesktopClientSettings", () => {
         assert.isTrue(Option.isSome(persisted));
         if (Option.isSome(persisted)) {
           assert.equal(persisted.value.timestampFormat, "24-hour");
+          assert.isTrue(persisted.value.sidebarShowBranchName);
+          assert.isFalse(persisted.value.sidebarShowMachineName);
         }
       }),
     ),

@@ -550,6 +550,45 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
+export const ThreadIssueScanInput = Schema.Struct({ threadId: ThreadId });
+export type ThreadIssueScanInput = typeof ThreadIssueScanInput.Type;
+
+export const ThreadIssueScanCandidate = Schema.Struct({
+  ...ThreadIssueKey.fields,
+  projectId: ProjectId,
+  displayKey: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+});
+export type ThreadIssueScanCandidate = typeof ThreadIssueScanCandidate.Type;
+
+export const ThreadIssueScanNoMatchReason = Schema.Literals([
+  "no-branch",
+  "no-reference",
+  "not-found",
+]);
+export type ThreadIssueScanNoMatchReason = typeof ThreadIssueScanNoMatchReason.Type;
+
+export const ThreadIssueScanResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("linked"),
+    issue: ThreadIssueLink,
+    alreadyLinked: Schema.Boolean,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("candidates"),
+    branch: TrimmedNonEmptyString,
+    candidates: Schema.Array(ThreadIssueScanCandidate),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("no-match"),
+    reason: ThreadIssueScanNoMatchReason,
+    branch: Schema.NullOr(TrimmedNonEmptyString),
+    searchedKeys: Schema.Array(TrimmedNonEmptyString),
+  }),
+]);
+export type ThreadIssueScanResult = typeof ThreadIssueScanResult.Type;
+
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
   return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim()}`;
 }

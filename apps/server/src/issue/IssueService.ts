@@ -31,6 +31,8 @@ import {
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
   issueTrackerBindingScopes,
+  threadIssueKeyOf,
+  type ThreadIssueScanCandidate,
   type IssueUpdateInput,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -52,6 +54,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { extractBranchIssueCandidates } from "./branchIssueCandidates.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -85,6 +88,7 @@ interface ProjectTrackerBinding {
 interface SupportedProject extends ProjectTrackerBinding {
   readonly project: OrchestrationProjectShell;
   readonly api: IssueTrackerApi;
+  readonly standalone: boolean;
 }
 
 /**
@@ -166,6 +170,16 @@ export class IssueService extends Context.Service<
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
     readonly detail: (input: IssueRef) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
+    readonly resolveBranchIssues: (input: {
+      readonly projectId: ProjectId;
+      readonly branch: string;
+    }) => Effect.Effect<
+      {
+        readonly candidates: ReadonlyArray<ThreadIssueScanCandidate>;
+        readonly searchedKeys: ReadonlyArray<string>;
+      },
+      IssueError
+    >;
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
@@ -313,7 +327,11 @@ const make = Effect.gen(function* () {
             else counted.projectIds.add(candidate.project.id);
             continue;
           }
-          supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
+          supported.push({
+            ...candidate,
+            api: asIssueTrackerAccount(api, candidate.accountId),
+            standalone: isStandaloneIssueTracker(api),
+          });
         }
         return { supported, unimplemented };
       }),
@@ -582,6 +600,51 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+
+  const resolveBranchIssues: IssueService["Service"]["resolveBranchIssues"] = Effect.fnUntraced(
+    function* ({ projectId, branch }) {
+      const { supported } = yield* listProjects({ projectId });
+      if (supported.length === 0) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+
+      const { lookups, searchedKeys } = extractBranchIssueCandidates(branch, supported);
+      const matches = yield* Effect.forEach(
+        lookups,
+        ({ binding, key }) =>
+          (binding.api.getIssueLink ?? binding.api.getIssue)({
+            cwd: binding.project.workspaceRoot,
+            host: binding.host,
+            scope: binding.scope,
+            key,
+          }).pipe(
+            Effect.map(({ title, url, displayKey }) => ({
+              projectId,
+              tracker: binding.tracker,
+              host: binding.host,
+              scope: binding.scope,
+              key,
+              title,
+              url,
+              displayKey,
+            })),
+            Effect.catch((error) =>
+              error.reason === "not-found"
+                ? Effect.succeed(null)
+                : Effect.fail(toIssueError("resolveBranchIssues")(error)),
+            ),
+          ),
+        { concurrency: SCOPE_CONCURRENCY },
+      );
+      const candidates = new Map<string, ThreadIssueScanCandidate>();
+      for (const match of matches) {
+        if (match === null) continue;
+        const key = threadIssueKeyOf(match);
+        if (!candidates.has(key)) candidates.set(key, match);
+      }
+      return { candidates: [...candidates.values()], searchedKeys };
+    },
+  );
 
   const comments: IssueService["Service"]["comments"] = (input) =>
     requireProject(input).pipe(
@@ -893,6 +956,7 @@ const make = Effect.gen(function* () {
     list,
     detail: traced("detail", detail),
     linkMetadata: traced("linkMetadata", linkMetadata),
+    resolveBranchIssues: interactive(traced("resolveBranchIssues", resolveBranchIssues)),
     comments: traced("comments", comments),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),

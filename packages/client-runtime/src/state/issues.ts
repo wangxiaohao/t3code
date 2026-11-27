@@ -286,6 +286,15 @@ export function createIssueEnvironmentAtoms<R, E>(
       tag: WS_METHODS.issuesCandidates,
       staleTimeMs: 60_000,
     }),
+    scanThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:issues:scan-thread",
+      tag: WS_METHODS.issuesScanThread,
+      scheduler: commandScheduler,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
     create: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:create",
       tag: WS_METHODS.issuesCreate,

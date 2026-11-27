@@ -157,6 +157,39 @@ function tracker(
 }
 
 describe("GitLabIssueTracker", () => {
+  it.effect("getIssueLink reads only the iid list and returns the link metadata", () =>
+    Effect.gen(function* () {
+      const paths: string[] = [];
+      const api = yield* tracker((args) => {
+        paths.push(args[1]!);
+        return encode([ISSUE]);
+      });
+      expect(
+        yield* api.getIssueLink!({ cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" }),
+      ).toEqual({ title: ISSUE.title, url: ISSUE.web_url, displayKey: "#42" });
+      expect(paths).toEqual(["projects/acme%2Fweb/issues?iids[]=42&per_page=1"]);
+    }),
+  );
+
+  it.effect("getIssueLink reports not-found for an empty list and sends the full iid", () =>
+    Effect.gen(function* () {
+      const paths: string[] = [];
+      const api = yield* tracker((args) => {
+        paths.push(args[1]!);
+        return "[]";
+      });
+      const key = "9007199254740993";
+      const failure = yield* api.getIssueLink!({
+        cwd: "/w",
+        host: "gitlab.com",
+        scope: "acme/web",
+        key,
+      }).pipe(Effect.flip);
+      expect(failure.reason).toBe("not-found");
+      expect(paths).toEqual(["projects/acme%2Fweb/issues?iids[]=" + key + "&per_page=1"]);
+    }),
+  );
+
   it.effect("joins the detail's endpoints into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
@@ -472,6 +505,10 @@ describe("GitLabIssueTracker", () => {
         api.getIssue({ cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "ENG-42" }),
       );
       expect(error.reason).toBe("not-found");
+      const linkError = yield* Effect.flip(
+        api.getIssueLink!({ cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "ENG-42" }),
+      );
+      expect(linkError.reason).toBe("not-found");
       expect(requests).toBe(0);
     }),
   );

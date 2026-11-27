@@ -121,7 +121,7 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
-import { useThreadShell } from "../../state/entities";
+import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -139,6 +139,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
+import { SidebarIssueScanButton } from "./SidebarIssueScanButton";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -1165,6 +1166,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       />
     ) : null;
   const firstIssue = thread.issues?.[0];
+  const serverCapabilities = useServerConfigs().get(thread.environmentId)?.environment
+    ?.capabilities;
+  const canScanIssue =
+    canOperateThread &&
+    checkoutThread.branch !== null &&
+    serverCapabilities?.issues === true &&
+    serverCapabilities.threadIssueScan === true;
   const issueCount = thread.issues?.length ?? 0;
   const issueState = useSidebarLinkedIssueState(
     thread.environmentId,
@@ -1209,6 +1217,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         }}
       />
     </ThreadLinkBadge>
+  ) : canScanIssue ? (
+    <SidebarIssueScanButton threadRef={threadRef} />
   ) : null;
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton

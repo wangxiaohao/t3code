@@ -1029,3 +1029,40 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+it.effect("requires orchestration operate scope for issues.scanThread", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.issuesScanThread;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const handled: ThreadId[] = [];
+    const handler = group.toLayerHandler(method, ({ threadId }) =>
+      Effect.sync(() => {
+        handled.push(threadId);
+        return {
+          status: "no-match" as const,
+          reason: "no-branch" as const,
+          branch: null,
+          searchedKeys: [],
+        };
+      }),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const input = { threadId: ThreadId.make("issue-scan") };
+    const reader = yield* clientWith([AuthOrchestrationReadScope]);
+    expect(yield* reader[method](input).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(handled).toEqual([]);
+    const operator = yield* clientWith([AuthOrchestrationOperateScope]);
+    expect(yield* operator[method](input)).toMatchObject({ status: "no-match" });
+    expect(handled).toEqual([input.threadId]);
+  }).pipe(Effect.scoped),
+);

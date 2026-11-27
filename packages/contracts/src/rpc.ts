@@ -222,6 +222,8 @@ import {
   IssueUnavailableError,
   IssueUpdateInput,
   ThreadIssueKey,
+  ThreadIssueScanInput,
+  ThreadIssueScanResult,
 } from "./issue.ts";
 import {
   GuestShareCreateError,
@@ -708,6 +710,7 @@ export const WS_METHODS = {
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
+  issuesScanThread: "issues.scanThread",
   issuesCreate: "issues.create",
   issuesComment: "issues.comment",
   issuesUpdate: "issues.update",
@@ -1481,6 +1484,12 @@ const WsIssuesTemplatesRpc = Rpc.make(WS_METHODS.issuesTemplates, {
 const WsIssuesCandidatesRpc = Rpc.make(WS_METHODS.issuesCandidates, {
   payload: IssueScopeRef,
   success: IssueCandidates,
+  error: IssueRpcError,
+});
+
+const WsIssuesScanThreadRpc = Rpc.make(WS_METHODS.issuesScanThread, {
+  payload: ThreadIssueScanInput,
+  success: ThreadIssueScanResult,
   error: IssueRpcError,
 });
 
@@ -2490,6 +2499,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,
+  WsIssuesScanThreadRpc,
   WsIssuesLinkedThreadsRpc,
   WsIssuesCreateRpc,
   WsIssuesCommentRpc,

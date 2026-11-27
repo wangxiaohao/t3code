@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -200,6 +201,124 @@ function makeService(input: {
     ),
   );
 }
+
+describe("IssueService.resolveBranchIssues", () => {
+  const web = project({ id: "web", repository: "acme/web" });
+  const scan = (branch: string) => ({ projectId: web.id, branch });
+  const fail = (reason: IssueTrackerError["reason"]) =>
+    new IssueTrackerError({ tracker: GITHUB, operation: "getIssue", reason, detail: reason });
+  const metadata = (key: string) => {
+    const { title, url, displayKey } = issue(key);
+    return { title, url, displayKey };
+  };
+  const match = (key: string, scope = "acme/web") => ({
+    ...metadata(key),
+    projectId: web.id,
+    tracker: GITHUB,
+    host: "github.com",
+    scope,
+    key,
+  });
+
+  it.effect("reads lightweight metadata and ignores only a candidate that does not exist", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [web],
+        trackers: [
+          fakeTracker({
+            getIssue: () => Effect.die("Expected a lightweight reads"),
+            getIssueLink: ({ key }) =>
+              key === "42" ? Effect.succeed(metadata(key)) : Effect.fail(fail("not-found")),
+          }),
+        ],
+      });
+      expect(yield* service.resolveBranchIssues(scan("fix/42"))).toEqual({
+        candidates: [match("42")],
+        searchedKeys: ["#42"],
+      });
+      expect(yield* service.resolveBranchIssues(scan("fix/42/43"))).toEqual({
+        candidates: [match("42")],
+        searchedKeys: ["#42", "#43"],
+      });
+    }),
+  );
+
+  it.effect.each([
+    {
+      reason: "unauthenticated",
+      error: { _tag: "IssueUnavailableError", reason: "unauthenticated" },
+    },
+    { reason: "rate-limited", error: { _tag: "IssueOperationError", reason: "rate-limited" } },
+    { reason: "failed", error: { _tag: "IssueOperationError", detail: "failed" } },
+  ] as const)(
+    "fails the entire scan after another candidate succeeds and one returns $reason",
+    ({ reason, error }) =>
+      Effect.gen(function* () {
+        const firstHit = yield* Deferred.make<void>();
+        const service = yield* makeService({
+          projects: [web],
+          trackers: [
+            fakeTracker({
+              getIssueLink: ({ key }) =>
+                key === "42"
+                  ? Deferred.succeed(firstHit, undefined).pipe(Effect.as(metadata(key)))
+                  : Deferred.await(firstHit).pipe(Effect.andThen(Effect.fail(fail(reason)))),
+            }),
+          ],
+        });
+        expect(
+          yield* service.resolveBranchIssues(scan("fix/42/43")).pipe(Effect.flip),
+        ).toMatchObject(error);
+        expect(yield* Deferred.isDone(firstHit)).toBe(true);
+      }),
+  );
+
+  it.effect("reports the absence of a supported tracker", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({ projects: [web], trackers: [] });
+      expect(yield* service.resolveBranchIssues(scan("fix/42")).pipe(Effect.flip)).toMatchObject({
+        _tag: "IssueUnavailableError",
+        reason: "tracker-unsupported",
+      });
+    }),
+  );
+
+  it.effect("verifies a bound standalone account, upstream and fork in that order", () =>
+    Effect.gen(function* () {
+      const accountId = IssueTrackerAccountId.make("project-account");
+      const service = yield* makeService({
+        projects: [
+          {
+            ...web,
+            repositoryIdentity: {
+              ...web.repositoryIdentity!,
+              origin: { canonicalKey: "github.com/alice/web" },
+            },
+          },
+        ],
+        trackers: [
+          fakeTracker(),
+          fakeStandaloneTracker({
+            getIssueLink: ({ key }) =>
+              Effect.gen(function* () {
+                expect(yield* IssueTrackerAccount).toBe(accountId);
+                return { ...metadata(key), displayKey: key };
+              }),
+          }),
+        ],
+        bindings: { [web.id]: { tracker: LINEAR, scope: "ENG", accountId } },
+      });
+      expect(yield* service.resolveBranchIssues(scan("fix/eng-12-sidebar/42"))).toEqual({
+        candidates: [
+          { ...match("ENG-12", "ENG"), tracker: LINEAR, host: "linear.app", displayKey: "ENG-12" },
+          match("42"),
+          match("42", "alice/web"),
+        ],
+        searchedKeys: ["ENG-12", "#42"],
+      });
+    }),
+  );
+});
 
 describe("IssueService", () => {
   it.effect("places a project where its host keeps its issues", () =>

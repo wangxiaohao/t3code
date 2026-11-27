@@ -7,14 +7,21 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+  IssueOperationError,
+  IssueTrackerKind,
   type LocalApi,
   ProjectId,
   ThreadId,
   type ScopedThreadRef,
+  type ExecutionEnvironmentCapabilities,
+  type ThreadIssueLink,
+  type ThreadIssueScanResult,
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -28,6 +35,10 @@ import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/en
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import * as atomCommands from "../state/use-atom-command";
+import { issueEnvironment } from "../state/issues";
+import { threadEnvironment } from "../state/threads";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
@@ -35,6 +46,7 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
+import { toastManager } from "./ui/toast";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -48,6 +60,10 @@ vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../state/use-atom-command", async (original) => {
+  const actual = await original<typeof atomCommands>();
+  return { useAtomCommand: vi.fn(actual.useAtomCommand) };
+});
 vi.mock("../localApi", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -572,5 +588,333 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar thread issue scan", () => {
+  const capabilities = { issues: true, threadIssueScan: true };
+
+  function setup(
+    stack: DisposableStack,
+    {
+      variant = "card",
+      canOperate = true,
+      serverCapabilities = capabilities,
+    }: {
+      variant?: "card" | "folder" | "folder-multiline" | "slim";
+      canOperate?: boolean;
+      serverCapabilities?: Partial<ExecutionEnvironmentCapabilities>;
+    } = {},
+  ) {
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: variant.startsWith("folder"),
+      boringSidebarMultilineRows: variant === "folder-multiline",
+    });
+
+    const web = project("web");
+    const active = threadShell(web.id, 0);
+    const target: EnvironmentThreadShell = {
+      ...threadShell(web.id, 1),
+      branch: "feature/1045-online-llm-latency",
+      ...(variant === "slim"
+        ? { settledOverride: "settled", settledAt: "2026-01-01T00:00:00.000Z" }
+        : {}),
+    };
+    const routeThreadRef = scopeThreadRef(web.environmentId, active.id);
+    const threadRef = scopeThreadRef(web.environmentId, target.id);
+    const issue = {
+      projectId: web.id,
+      tracker: IssueTrackerKind.make("gitlab"),
+      host: "gitlab.com",
+      scope: "acme/web",
+      key: "1045",
+      displayKey: "#1045",
+      title: "Online LLM latency",
+      url: "https://gitlab.com/acme/web/-/issues/1045",
+    };
+    stack.defer(() => vi.mocked(atomCommands.useAtomCommand).mockReset());
+    const original = vi.mocked(atomCommands.useAtomCommand).getMockImplementation()!;
+    const scan = vi.fn();
+    const link = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(atomCommands.useAtomCommand).mockImplementation((command, options) => {
+      if (command.label === issueEnvironment.scanThread.label) return scan;
+      if (command.label === threadEnvironment.linkIssue.label) return link;
+      return original(command, options);
+    });
+
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, target]);
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(web.environmentId);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([web.environmentId]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          web.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            environment: { capabilities: serverCapabilities },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(readEnvironmentScope).mockReturnValue(canOperate);
+    vi.mocked(useEnvironmentScope).mockReturnValue(canOperate);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(web.environmentId, web.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(usePrimaryEnvironmentId).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(readEnvironmentScope).mockRestore();
+      vi.mocked(useEnvironmentScope).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+
+    const sidebar = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    return { sidebar, active, target, threadRef, issue, scan, link };
+  }
+
+  it.each(["card", "folder", "folder-multiline", "slim"] as const)(
+    "shows a native accessible scan button with a branch in %s",
+    async (variant) => {
+      using stack = new DisposableStack();
+      const { sidebar, active, target } = setup(stack, { variant });
+      await using screen = await render(sidebar());
+      if (variant === "slim") {
+        const shelf = screen.container.querySelector<HTMLElement>(
+          '[data-sidebar-row="shelf:settled"]',
+        )!;
+        if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+      }
+      const row = screen
+        .getByTestId("sidebar-row-" + (variant === "folder-multiline" ? "folder" : variant))
+        .filter({ hasText: target.title });
+      const button = row.getByRole("button", { name: "Scan branch for linked issue" });
+      await expect.element(button).toBeVisible();
+      expect(button.element()).toBeInstanceOf(HTMLButtonElement);
+      await expect.element(button).toHaveAttribute("type", "button");
+      await expect.element(button).not.toHaveAttribute("disabled");
+      await expect.element(button).not.toHaveAttribute("aria-disabled");
+      await expect
+        .element(screen.getByText(active.title, { exact: true }).first())
+        .toBeInTheDocument();
+      await expect
+        .element(screen.getByTestId("sidebar-issue-scan-" + active.id))
+        .not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    { reason: "read-only", canOperate: false, serverCapabilities: capabilities },
+    { reason: "old server", canOperate: true, serverCapabilities: { issues: true } },
+    {
+      reason: "issues unavailable",
+      canOperate: true,
+      serverCapabilities: { threadIssueScan: true },
+    },
+  ])("hides scanning on $reason but still offers linked issues", async (scenario) => {
+    using stack = new DisposableStack();
+    const { sidebar, active, target, issue } = setup(stack, scenario);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...active, issues: [{ ...issue, source: "agent", linkedAt: "2026-11-01T00:00:00Z" }] },
+      target,
+    ]);
+    await using screen = await render(sidebar());
+    await expect
+      .element(screen.getByText(target.title, { exact: true }).first())
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByTestId("sidebar-issue-scan-" + target.id))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: /Issue #1045/ })).toBeVisible();
+  });
+
+  it("visibly scans one thread on Enter, isolates row events and switches to the linked badge", async () => {
+    using stack = new DisposableStack();
+    const { sidebar, active, target, issue, threadRef, scan } = setup(stack, {
+      variant: "folder-multiline",
+    });
+    const pending = Promise.withResolvers<AsyncResult.Success<ThreadIssueScanResult>>();
+    scan.mockReturnValue(pending.promise);
+    const show = vi.fn().mockResolvedValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    stack.defer(() => vi.mocked(readLocalApi).mockRestore());
+    await using screen = await render(sidebar(), { router: "/local/thread-0" });
+    using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    using toast = vi.spyOn(toastManager, "add").mockReturnValue("issue-scan-toast");
+    using open = vi.spyOn(useRightPanelStore.getState(), "open").mockImplementation(() => {});
+    const button = screen.getByTestId("sidebar-issue-scan-" + target.id);
+    (button.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(button).toHaveAttribute("aria-busy", "true");
+    await expect.element(button).toHaveAccessibleName("Scanning branch for issue…");
+    await expect.element(button).toHaveFocus();
+    await userEvent.dblClick(button);
+    await userEvent.click(button, { button: "right" });
+    expect(show).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Thread title" }))
+      .not.toBeInTheDocument();
+    expect(scan).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId },
+    });
+
+    const linked: ThreadIssueLink = {
+      ...issue,
+      source: "manual",
+      linkedAt: "2026-11-01T00:00:00Z",
+    };
+    await act(() =>
+      pending.resolve(
+        AsyncResult.success({ status: "linked", issue: linked, alreadyLinked: false }),
+      ),
+    );
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "success", title: "Linked #1045" }),
+    );
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, { ...target, issues: [linked] }]);
+    await screen.rerender(sidebar());
+    await expect.element(button).not.toBeInTheDocument();
+    const badge = screen.getByRole("button", { name: /Issue #1045/ });
+    await expect.element(badge).toHaveTextContent("1045");
+    await userEvent.click(badge);
+    expect(open).toHaveBeenCalledExactlyOnceWith(threadRef, "pull-requests");
+  });
+
+  it("allows Escape to dismiss candidates and links only the choice clicked", async () => {
+    using stack = new DisposableStack();
+    const { sidebar, target, issue, threadRef, scan, link } = setup(stack);
+    const forkIssue = {
+      ...issue,
+      scope: "alice/web",
+      url: "https://gitlab.com/alice/web/-/issues/1045",
+    };
+    scan.mockResolvedValue(
+      AsyncResult.success({
+        status: "candidates",
+        branch: target.branch,
+        candidates: [issue, forkIssue],
+      }),
+    );
+    await using screen = await render(
+      <>
+        {sidebar()}
+        <button type="button">Outside</button>
+      </>,
+      { router: "/local/thread-0" },
+    );
+    using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    const button = screen.getByTestId("sidebar-issue-scan-" + target.id);
+    const popup = page.getByRole("dialog", { name: "Select an issue to link" });
+    await userEvent.click(button);
+    await expect.element(popup).toBeVisible();
+    await expect.element(popup.getByRole("button", { name: /1045.*acme\/web/ })).toBeVisible();
+    expect(link).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(popup).not.toBeInTheDocument();
+    expect(link).not.toHaveBeenCalled();
+
+    await userEvent.click(button);
+    await expect.element(popup).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Outside" }));
+    await expect.element(popup).not.toBeInTheDocument();
+    expect(link).not.toHaveBeenCalled();
+
+    await userEvent.click(button);
+    await userEvent.click(popup.getByRole("button", { name: /1045.*alice\/web/ }));
+    expect(link).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: { ...forkIssue, threadId: threadRef.threadId, source: "manual" },
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    await expect.element(popup).not.toBeInTheDocument();
+  });
+
+  it("reports a miss or a tracker failure and leaves the button available to retry", async () => {
+    using stack = new DisposableStack();
+    const { sidebar, target, scan, link } = setup(stack);
+    scan
+      .mockResolvedValueOnce(
+        AsyncResult.success({
+          status: "no-match",
+          reason: "no-reference",
+          branch: "main",
+          searchedKeys: [],
+        }),
+      )
+      .mockResolvedValueOnce(
+        AsyncResult.success({
+          status: "no-match",
+          reason: "not-found",
+          branch: target.branch,
+          searchedKeys: ["#1045"],
+        }),
+      )
+      .mockResolvedValueOnce(
+        AsyncResult.failure(
+          Cause.fail(
+            new IssueOperationError({
+              operation: "resolveBranchIssues",
+              reason: "rate-limited",
+              detail: "Tracker rate limited.",
+            }),
+          ),
+        ),
+      );
+    await using screen = await render(sidebar());
+    using toast = vi.spyOn(toastManager, "add").mockReturnValue("issue-scan-toast");
+    const button = screen.getByRole("button", { name: "Scan branch for linked issue" });
+    await userEvent.click(button);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "info",
+          title: "No issue reference in branch",
+          description: "main",
+        }),
+      ),
+    );
+    await userEvent.click(button);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "info",
+          title: "No matching issue found",
+          description: "#1045",
+        }),
+      ),
+    );
+    await userEvent.click(button);
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "error",
+          title: "Could not scan for issues",
+          description: expect.stringContaining("Tracker rate limited."),
+        }),
+      ),
+    );
+    await expect.element(button).toBeEnabled();
+    expect(link).not.toHaveBeenCalled();
   });
 });

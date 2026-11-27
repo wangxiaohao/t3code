@@ -127,6 +127,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as ThreadIssueScanService from "./issue/ThreadIssueScanService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -885,6 +886,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService.PullRequestService)({}),
   Layer.mock(IssueService.IssueService)({}),
+  Layer.mock(ThreadIssueScanService.ThreadIssueScanService)({}),
   Layer.mock(ThreadIssueService.ThreadIssueService)({}),
   Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
   Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
@@ -3186,5 +3188,74 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
       Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("issues.scanThread forwards to ThreadIssueScanService and requires operate scope", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.issuesScanThread;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, typeof method> =>
+          tag !== method,
+      ),
+    );
+    const calls: ThreadId[] = [];
+    const outcome = {
+      status: "no-match",
+      reason: "not-found",
+      branch: "fix/42",
+      searchedKeys: ["#42"],
+    } as const;
+    const browser = yield* ServerBrowser.ServerBrowser;
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const clientWith = (scopes: AuthEnvironmentScope[]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("issue-scan-test"),
+              subject: "issue-scan-test",
+              method: "browser-session-cookie",
+              scopes,
+            },
+            {},
+            browser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(
+              Layer.mock(ThreadIssueScanService.ThreadIssueScanService)({
+                scanThread: (threadId) =>
+                  Effect.sync(() => {
+                    calls.push(threadId);
+                    return outcome;
+                  }),
+              }),
+            ),
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+    const input = { threadId: ThreadId.make("thread-42") };
+    const reader = yield* clientWith([AuthOrchestrationReadScope]);
+    const refused = yield* reader[method](input).pipe(Effect.flip);
+    assert.deepEqual(refused._tag, "EnvironmentAuthorizationError");
+    assert.deepEqual(calls, []);
+    const operator = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    assert.deepEqual(yield* operator[method](input), outcome);
+    assert.deepEqual(calls, [input.threadId]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );

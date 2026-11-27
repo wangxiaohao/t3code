@@ -3,29 +3,152 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
 import {
+  AuthOrchestrationOperateScope,
   EnvironmentId,
+  type AuthSessionState,
   IssueTrackerKind,
   ProjectId,
+  ThreadId,
+  WS_METHODS,
   type IssueComment,
   type IssueCommentsPage,
   type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
+  type ThreadIssueScanInput,
+  type ThreadIssueScanResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
+import { PrimaryConnectionTarget } from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import { RpcPermissionGuard } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
   issueEntryKey,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { runAtomCommand } from "./runtime.ts";
+
+vi.mock("./session.ts", () => {
+  const session: AuthSessionState = {
+    authenticated: true,
+    auth: {
+      policy: "remote-reachable",
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "test",
+    },
+    scopes: [AuthOrchestrationOperateScope],
+    permissions: [AuthOrchestrationOperateScope],
+  };
+  const sessionStateAtom = Atom.family((_id: EnvironmentId) =>
+    Atom.make(AsyncResult.success(session)),
+  );
+  return { createEnvironmentSessionAtoms: () => ({ sessionStateAtom }) };
+});
+
+it.effect("scanThread single-flights concurrent calls for the same thread", () =>
+  Effect.gen(function* () {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const firstThread = ThreadId.make("first");
+    const secondThread = ThreadId.make("second");
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const calls: Array<{ environmentId: EnvironmentId; threadId: ThreadId }> = [];
+    const supervisors = new Map<EnvironmentId, EnvironmentSupervisor["Service"]>();
+    for (const environmentId of [local, remote]) {
+      const session = {
+        client: {
+          [WS_METHODS.issuesScanThread]: ({ threadId }: ThreadIssueScanInput) =>
+            Effect.promise(async (): Promise<ThreadIssueScanResult> => {
+              calls.push({ environmentId, threadId });
+              started.resolve();
+              await release.promise;
+              return {
+                status: "no-match",
+                reason: "no-reference",
+                branch: threadId,
+                searchedKeys: [],
+              };
+            }),
+        },
+      } as unknown as RpcSession;
+      supervisors.set(environmentId, {
+        target: new PrimaryConnectionTarget({
+          environmentId,
+          label: environmentId,
+          httpBaseUrl: "https://t3.test",
+          wsBaseUrl: "wss://t3.test",
+        }),
+        session: yield* SubscriptionRef.make(Option.some(session)),
+      } as EnvironmentSupervisor["Service"]);
+    }
+    const run: EnvironmentRegistry["Service"]["run"] = (environmentId, effect) =>
+      Effect.provideService(effect, EnvironmentSupervisor, supervisors.get(environmentId)!);
+    const runtime = Atom.runtime(
+      Layer.merge(
+        Layer.succeed(EnvironmentRegistry, { run } as EnvironmentRegistry["Service"]),
+        Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
+      ),
+    );
+    const { scanThread } = createIssueEnvironmentAtoms(runtime);
+    const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+      Effect.sync(() => {
+        release.resolve();
+        registry.dispose();
+      }),
+    );
+    const scan = (environmentId: EnvironmentId, threadId: ThreadId) =>
+      runAtomCommand(
+        registry,
+        scanThread,
+        { environmentId, input: { threadId } },
+        {
+          reportFailure: false,
+          reportDefect: false,
+        },
+      );
+    const first = scan(local, firstThread);
+    yield* Effect.promise(() => Promise.race([started.promise, first]));
+    expect(calls).toEqual([{ environmentId: local, threadId: firstThread }]);
+    const same = scan(local, firstThread);
+    const otherThread = scan(local, secondThread);
+    const otherEnvironment = scan(remote, firstThread);
+    release.resolve();
+    const results = yield* Effect.promise(() =>
+      Promise.all([first, same, otherThread, otherEnvironment]),
+    );
+    expect(
+      results.map(
+        (result) =>
+          result._tag === "Success" && result.value.status === "no-match" && result.value.branch,
+      ),
+    ).toEqual([firstThread, firstThread, secondThread, firstThread]);
+    expect(calls).toHaveLength(3);
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        { environmentId: local, threadId: firstThread },
+        { environmentId: local, threadId: secondThread },
+        { environmentId: remote, threadId: firstThread },
+      ]),
+    );
+  }),
+);
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {

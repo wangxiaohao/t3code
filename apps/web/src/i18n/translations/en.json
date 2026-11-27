@@ -12994,5 +12994,14 @@
   "201490988858b511": "withdrawn by {by}",
   "99451a5d2d40440f": "Withdrawn by {by}.",
   "3ee30a50b70fffab": "Withdrawn by {by}: {reason}",
-  "92e129bf413a1220": "withdrawn"
+  "92e129bf413a1220": "withdrawn",
+  "4d0ba6b4fabb5b88": "Could not scan for issues",
+  "92f87528697d5701": "The issue tracker request failed.",
+  "126ca94e5a9504b0": "Linked {key}",
+  "e8a2cf2f45f0e325": "No branch on this thread",
+  "99a13a5778905be8": "No issue reference in branch",
+  "97b80c90638e5a87": "No matching issue found",
+  "323e6a4292b5d376": "Scanning branch for issue…",
+  "dc084d90d3bfadde": "Scan branch for linked issue",
+  "b553cd84c39caf28": "Select an issue to link"
 }

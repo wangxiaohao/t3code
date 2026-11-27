@@ -489,6 +489,22 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         );
       }),
 
+      getIssueLink: Effect.fn("GitLabIssueTracker.getIssueLink")(function* (input) {
+        yield* issuePath(input, "getIssue");
+        const issue = yield* read({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "getIssue",
+          path: `projects/${projectPath(input.scope)}/issues?${query([
+            ["iids[]", input.key],
+            ["per_page", "1"],
+          ])}`,
+          decode: decodeIssueDetailListJson,
+        });
+        if (issue === null) return yield* notFound("getIssue");
+        return { title: issue.title, url: issue.url, displayKey: issue.displayKey };
+      }),
+
       getIssue: (input) =>
         issuePath(input, "getIssue").pipe(
           Effect.flatMap(({ number, path }) =>

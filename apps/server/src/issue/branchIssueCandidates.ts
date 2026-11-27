@@ -51,7 +51,9 @@ export function extractBranchIssueCandidates<Binding extends BranchIssueScope>(
     if (binding.standalone) {
       const scope = binding.scope.toUpperCase();
       const pattern = new RegExp(
-        "(?:^|[/_.-])" + RegExp.escape(scope) + "-([1-9]\\d*)(?=$|[/_.-])",
+        "(?:^|[/_.-])" +
+          scope.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+          "-([1-9]\\d*)(?=$|[/_.-])",
         "gi",
       );
       keys = Array.from(branch.matchAll(pattern), (match) => scope + "-" + match[1]!);

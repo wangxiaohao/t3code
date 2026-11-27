@@ -59,6 +59,14 @@ describe("extractBranchIssueCandidates", () => {
     });
   });
 
+  it("matches standalone scope prefixes literally", () => {
+    const binding = { ...linear, scope: "TEAM.X" };
+    expect(extractBranchIssueCandidates("alice/teamYx-2/team.x-1", [binding])).toEqual({
+      lookups: [{ binding, key: "TEAM.X-1" }],
+      searchedKeys: ["TEAM.X-1"],
+    });
+  });
+
   it("keeps standalone, upstream and fork lookup order and deduplicates each identity", () => {
     const fork = { ...gitlab, scope: "alice/project" };
     const github = { ...gitlab, tracker: IssueTrackerKind.make("github"), host: "github.com" };

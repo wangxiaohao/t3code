@@ -16,9 +16,9 @@ import { IssueGlyph, issueTrackerPresentation } from "../issue/issuePresentation
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export function SidebarIssueScanButton({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
@@ -110,38 +110,36 @@ export function SidebarIssueScanButton({ threadRef }: { threadRef: ScopedThreadR
   const label = scanning ? gt("Scanning branch for issue…") : gt("Scan branch for linked issue");
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <InlineButton
-              ref={triggerRef}
-              tone="muted"
-              aria-label={label}
-              aria-busy={scanning || undefined}
-              data-testid={`sidebar-issue-scan-${threadId}`}
-              onPointerDown={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-              onClick={(event) => {
-                event.stopPropagation();
-                void scan();
-              }}
-            />
-          }
-        >
-          {scanning ? (
-            <Spinner size="xs" tone="muted" aria-hidden role={undefined} />
-          ) : (
-            <span className="contents text-muted-foreground/60 transition-colors hover:text-foreground">
-              <IssueGlyph.issue aria-hidden className="size-3 shrink-0" />
-            </span>
-          )}
-        </TooltipTrigger>
-        <TooltipPopup>{label}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        label={label}
+        render={
+          <InlineButton
+            ref={triggerRef}
+            tone="muted"
+            aria-label={label}
+            aria-busy={scanning || undefined}
+            data-testid={`sidebar-issue-scan-${threadId}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              void scan();
+            }}
+          />
+        }
+      >
+        {scanning ? (
+          <Spinner size="xs" tone="muted" aria-hidden role={undefined} />
+        ) : (
+          <span className="contents text-muted-foreground/60 transition-colors hover:text-foreground">
+            <IssueGlyph.issue aria-hidden className="size-3 shrink-0" />
+          </span>
+        )}
+      </SharedTooltipTrigger>
       {candidates !== null && candidates.length > 0 ? (
         <Popover
           open

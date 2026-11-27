@@ -53,6 +53,7 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { LabsSettingsPanel } from "./settings/LabsSettingsPanel";
 import { SettingsScopeProvider } from "./settings/SettingsScopeContext";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
@@ -852,9 +853,11 @@ describe("sidebar thread issue scan", () => {
     });
 
     const sidebar = () => (
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </SharedTooltipProvider>
     );
     return { sidebar, active, target, threadRef, issue, scan, link };
   }
@@ -968,7 +971,7 @@ describe("sidebar thread issue scan", () => {
     expect(open).toHaveBeenCalledExactlyOnceWith(threadRef, "pull-requests");
   });
 
-  it("allows Escape to dismiss candidates and links only the choice clicked", async () => {
+  it("dismisses the shared scan tooltip when opening candidates and links only the choice clicked", async () => {
     using stack = new DisposableStack();
     const { sidebar, target, issue, threadRef, scan, link } = setup(stack);
     const forkIssue = {
@@ -992,9 +995,13 @@ describe("sidebar thread issue scan", () => {
     );
     using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
     const button = screen.getByTestId("sidebar-issue-scan-" + target.id);
+    const tooltip = page.getByText("Scan branch for linked issue", { exact: true });
     const popup = page.getByRole("dialog", { name: "Select an issue to link" });
+    await userEvent.hover(button);
+    await expect.element(tooltip).toBeVisible();
     await userEvent.click(button);
     await expect.element(popup).toBeVisible();
+    await expect.element(tooltip).not.toBeInTheDocument();
     await expect.element(popup.getByRole("button", { name: /1045.*acme\/web/ })).toBeVisible();
     expect(link).not.toHaveBeenCalled();
     await userEvent.keyboard("{Escape}");

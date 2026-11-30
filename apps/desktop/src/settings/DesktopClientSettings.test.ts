@@ -68,6 +68,8 @@ const clientSettings: ClientSettings = {
   sidebarShowMachineName: true,
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
+  threadDetailsOrder: [],
+  sidebarRowLayout: {},
   sidebarWorkingShelfEnabled: false,
   loadBalancingEnabled: false,
   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },

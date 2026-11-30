@@ -15,6 +15,8 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { getClientSettings } from "../../hooks/useSettings";
+import { sidebarRowLabelPatch, useWebSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
@@ -91,7 +93,9 @@ function BoringSidebarMultilineRow() {
       {...searchableSetting("boring-sidebar-multiline")}
       devicePreference
       className="px-0 py-2 sm:px-0"
-      description={gt("Show folder threads on two lines, with the title above the details.")}
+      description={gt(
+        "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
+      )}
       control={
         <Switch
           checked={settings.boringSidebarMultilineRows}
@@ -107,7 +111,7 @@ function BoringSidebarMultilineRow() {
 
 function SidebarThreadDetailsRows() {
   const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
+  const layout = useWebSidebarRowLayout();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   const branchSetting = searchableSetting("sidebar-show-branch-name");
@@ -121,8 +125,10 @@ function SidebarThreadDetailsRows() {
         description={gt("Show the Git branch in sidebar thread rows.")}
         control={
           <Switch
-            checked={settings.sidebarShowBranchName}
-            onCheckedChange={(checked) => updateSettings({ sidebarShowBranchName: checked })}
+            checked={!layout.hidden.some((token) => token.id === "branch")}
+            onCheckedChange={(checked) =>
+              updateSettings(sidebarRowLabelPatch(getClientSettings(), "branch", checked))
+            }
             aria-label={branchSetting.title}
           />
         }
@@ -134,8 +140,10 @@ function SidebarThreadDetailsRows() {
         description={gt("Show the computer name in sidebar thread rows.")}
         control={
           <Switch
-            checked={settings.sidebarShowMachineName}
-            onCheckedChange={(checked) => updateSettings({ sidebarShowMachineName: checked })}
+            checked={!layout.hidden.some((token) => token.id === "environment")}
+            onCheckedChange={(checked) =>
+              updateSettings(sidebarRowLabelPatch(getClientSettings(), "environment", checked))
+            }
             aria-label={machineSetting.title}
           />
         }

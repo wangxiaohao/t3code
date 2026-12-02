@@ -15,10 +15,16 @@ import {
 import { T, Var, useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ExternalLinkIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
-  Fragment,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   use,
@@ -28,7 +34,12 @@ import {
 } from "react";
 
 import { ensureLocalApi } from "../../localApi";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useClientSettingsHydrated,
+  usePrimarySettings,
+} from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -38,6 +49,7 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
@@ -644,23 +656,65 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+function PoolSection({
+  pool,
+  now,
+  previous,
+  next,
+  onMove,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly previous: LimitPool | undefined;
+  readonly next: LimitPool | undefined;
+  readonly onMove: (source: LimitPool, target: LimitPool, button: HTMLButtonElement) => void;
+}) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
+  const gt = useGT();
+  const moves = [
+    { label: gt("Move {provider} up", { provider: label }), Icon: ArrowUpIcon, target: previous },
+    { label: gt("Move {provider} down", { provider: label }), Icon: ArrowDownIcon, target: next },
+  ];
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <ProviderInstanceIcon
-          driverKind={pool.driver}
-          displayName={label}
-          indicatorBackground="var(--background)"
-          className="size-5"
-          iconClassName="size-4 text-foreground/80"
-        />
-        {label}
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+          <ProviderInstanceIcon
+            driverKind={pool.driver}
+            displayName={label}
+            indicatorBackground="var(--background)"
+            className="size-5"
+            iconClassName="size-4 text-foreground/80"
+          />
+          {label}
+        </h2>
+        <div className="flex items-center gap-1">
+          {moves.map(({ label, Icon, target }) => (
+            <SharedTooltipTrigger
+              key={label}
+              label={label}
+              disabled={target === undefined}
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={label}
+                  aria-disabled={target === undefined}
+                  tabIndex={target === undefined ? -1 : undefined}
+                  onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                    if (target) onMove(pool, target, event.currentTarget);
+                  }}
+                />
+              }
+            >
+              <Icon aria-hidden="true" />
+            </SharedTooltipTrigger>
+          ))}
+        </div>
+      </div>
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
@@ -690,7 +744,33 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const savedOrder = useClientSettings((settings) => settings.usageLimitsProviderOrder);
+  const hydrated = useClientSettingsHydrated();
+  const pendingFocus = useRef<{ button: HTMLButtonElement; order: readonly string[] } | null>(null);
+  const poolsByDriver = new Map<string, LimitPool>(
+    collectLimitPools(collectLimitAccounts(presentations), now).map((pool) => [pool.driver, pool]),
+  );
+  const order = [...new Set([...savedOrder, ...poolsByDriver.keys()])];
+  const pools = order.flatMap((driver) => {
+    const pool = poolsByDriver.get(driver);
+    return pool ? [pool] : [];
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore DOM focus after React moves a provider section
+  useLayoutEffect(() => {
+    const move = pendingFocus.current;
+    if (move?.order === savedOrder) {
+      move.button.focus({ preventScroll: true });
+      pendingFocus.current = null;
+    }
+  }, [savedOrder]);
+
+  function movePool(source: LimitPool, target: LimitPool, button: HTMLButtonElement) {
+    const nextOrder = order.map((driver) =>
+      driver === source.driver ? target.driver : driver === target.driver ? source.driver : driver,
+    );
+    pendingFocus.current = { button, order: nextOrder };
+    void updateClientSettings({ usageLimitsProviderOrder: nextOrder });
+  }
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -705,10 +785,15 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
-          </Fragment>
+        {pools.map((pool, index) => (
+          <PoolSection
+            key={pool.driver}
+            pool={pool}
+            now={now}
+            previous={hydrated ? pools[index - 1] : undefined}
+            next={hydrated ? pools[index + 1] : undefined}
+            onMove={movePool}
+          />
         ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>

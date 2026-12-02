@@ -1,12 +1,16 @@
 import {
+  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
+import { readBrowserClientSettings, writeBrowserClientSettings } from "~/clientPersistenceStorage";
+import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import "~/index.css";
 
 import { render } from "../../../test/render";
@@ -102,4 +106,75 @@ describe("UsageLimitsPooled next refill", () => {
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
+});
+
+it("moves providers in DOM order, preserves focus and restores the order from storage", async () => {
+  const storageKey = "t3code:client-settings:v1";
+  const original = localStorage.getItem(storageKey);
+  writeBrowserClientSettings(DEFAULT_CLIENT_SETTINGS);
+  __resetClientSettingsPersistenceForTests();
+  const renderPools = (drivers: readonly string[]) => (
+    <UsageLimitsPooled
+      presentations={
+        new Map([
+          [
+            EnvironmentId.make("desk"),
+            {
+              entry: { target: { label: "Desk" } },
+              serverConfig: {
+                providers: drivers.map((driver): ServerProvider => ({
+                  ...managedChatGpt(driver, driver),
+                  driver: ProviderDriverKind.make(driver),
+                  usageLimits: {
+                    checkedAt,
+                    windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 20 }],
+                  },
+                })),
+              },
+            },
+          ],
+        ])
+      }
+      now={Date.parse(checkedAt)}
+    />
+  );
+  const orderIn = (container: HTMLElement) =>
+    [...container.querySelectorAll("h2")].map((heading) => heading.textContent);
+  try {
+    await using screen = await render(renderPools(["codex", "claudeAgent", "cursor"]));
+    expect(orderIn(screen.container)).toEqual(["Codex", "Claude", "Grok Build"]);
+    const claudeUp = screen.getByRole("button", { name: "Move Claude up" });
+    await expect.element(claudeUp).toHaveAttribute("aria-disabled", "false");
+    (claudeUp.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(claudeUp).toHaveFocus();
+    await expect.element(claudeUp).toHaveAttribute("aria-disabled", "true");
+    expect(orderIn(screen.container)).toEqual(["Claude", "Codex", "Grok Build"]);
+
+    await screen.rerender(renderPools(["claudeAgent", "cursor"]));
+    const claudeDown = screen.getByRole("button", { name: "Move Claude down" });
+    await claudeDown.click();
+    await expect.element(claudeDown).toHaveFocus();
+    expect(orderIn(screen.container)).toEqual(["Grok Build", "Claude"]);
+    await vi.waitFor(() =>
+      expect(readBrowserClientSettings()?.usageLimitsProviderOrder).toEqual([
+        "cursor",
+        "codex",
+        "claudeAgent",
+      ]),
+    );
+
+    await screen.unmount();
+    __resetClientSettingsPersistenceForTests();
+    await using reopened = await render(
+      renderPools(["antigravity", "claudeAgent", "codex", "cursor"]),
+    );
+    await vi.waitFor(() =>
+      expect(orderIn(reopened.container)).toEqual(["Grok Build", "Codex", "Claude", "Antigravity"]),
+    );
+  } finally {
+    __resetClientSettingsPersistenceForTests();
+    if (original === null) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, original);
+  }
 });

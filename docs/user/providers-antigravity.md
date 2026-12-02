@@ -52,7 +52,7 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 
 ## Usage and troubleshooting
 
-- **Usage → Limits** shows remaining Gemini quota and reset times for the 5-hour and weekly windows on macOS with Antigravity CLI 1.5.18 or newer. Allow usage access for the provider to read the personal Google sign-in shared by the official CLI and Antigravity ACP. API-key, Enterprise, and separately stored sign-ins do not use that shared allowance.
+- **Usage → Limits** shows remaining quota and reset times for the 5-hour and weekly Gemini windows, plus the separate Claude/GPT windows when the official CLI reports them. This works on macOS with Antigravity CLI 1.5.18 or newer. Allow usage access for the provider to read the personal Google sign-in shared by the official CLI and Antigravity ACP. API-key, Enterprise, and separately stored sign-ins do not use those allowances.
 - **Usage** also shows tokens and cost from Antigravity's local history.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).

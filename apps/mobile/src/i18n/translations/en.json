@@ -5802,7 +5802,7 @@
   "0f599478d23d645d": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
   "0ef08693f1224444": "Session history and sign-in",
   "bb9866823586b67a": "Usage database and Go key",
-  "44165dc6bda505af": "Conversation history, plus Gemini quota and reset times from the official CLI",
+  "6ac04e5fa7382bb2": "Conversation history, plus your Google account’s model quotas and reset times from the official CLI",
   "1f2036cf25caaf16": "Account usage from Cursor",
   "51aa7700c1f967d2": "Session history",
   "91316984b6b05675": "{free} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",

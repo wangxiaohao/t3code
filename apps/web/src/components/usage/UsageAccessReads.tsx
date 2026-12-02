@@ -17,7 +17,7 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
       return (
         <T>
           Reads its conversation history and uses the official CLI to check your Google account's
-          Gemini quota and reset times.
+          model quotas and reset times.
         </T>
       );
     case "cursor":

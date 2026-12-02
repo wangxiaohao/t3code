@@ -5800,7 +5800,7 @@
   "0f599478d23d645d": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "0ef08693f1224444": "Sitzungsverlauf und Anmeldung",
   "bb9866823586b67a": "Nutzungsdatenbank und Go-Schlüssel",
-  "44165dc6bda505af": "Unterhaltungsverlauf sowie Gemini-Kontingent und Rücksetzzeiten über die offizielle CLI",
+  "6ac04e5fa7382bb2": "Unterhaltungsverlauf sowie Modellkontingente und Rücksetzzeiten deines Google-Kontos über die offizielle CLI",
   "1f2036cf25caaf16": "Kontonutzung von Cursor",
   "51aa7700c1f967d2": "Sitzungsverlauf",
   "91316984b6b05675": "Noch {free} frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst.",

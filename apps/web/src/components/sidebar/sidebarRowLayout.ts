@@ -54,7 +54,7 @@ function setSidebarRowLabelVisible(
   return moveSidebarRowToken(layout, id, "bottom", index);
 }
 
-export function resolveWebSidebarRowLayout(settings: SidebarRowPreferences): WebSidebarRowLayout {
+function resolveWebSidebarRowLayout(settings: SidebarRowPreferences): WebSidebarRowLayout {
   const stored = settings.sidebarRowLayout;
   if (["top", "middle", "bottom", "hidden"].some((line) => (stored[line]?.length ?? 0) > 0)) {
     return resolveSidebarRowLayout(stored);

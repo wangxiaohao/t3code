@@ -54,7 +54,7 @@ export function SidebarIssueScanButton({ threadRef }: { threadRef: ScopedThreadR
       case "linked":
         toastManager.add({
           type: "success",
-          title: m(msg("Linked {key}", { key: outcome.issue.displayKey })),
+          title: m(msg`Linked ${{ key: outcome.issue.displayKey }}`),
           description: outcome.issue.title,
         });
         break;
@@ -107,7 +107,7 @@ export function SidebarIssueScanButton({ threadRef }: { threadRef: ScopedThreadR
     setCandidates(null);
   };
 
-  const label = scanning ? gt("Scanning branch for issue…") : gt("Scan branch for linked issue");
+  const label = scanning ? gt`Scanning branch for issue…` : gt`Scan branch for linked issue`;
   return (
     <>
       <SharedTooltipTrigger
@@ -162,7 +162,7 @@ export function SidebarIssueScanButton({ threadRef }: { threadRef: ScopedThreadR
               event.stopPropagation();
             }}
           >
-            <PopoverTitle>{gt("Select an issue to link")}</PopoverTitle>
+            <PopoverTitle>{gt`Select an issue to link`}</PopoverTitle>
             <ul className="mt-1.5">
               {candidates.map((candidate) => {
                 const { Icon } = issueTrackerPresentation(candidate.tracker);

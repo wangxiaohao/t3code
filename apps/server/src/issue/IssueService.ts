@@ -413,6 +413,7 @@ const make = Effect.gen(function* () {
               tracker: ref.tracker,
               host: api.standalone.host,
               scope: ref.scope.trim(),
+              standalone: true,
               writable: true,
             }),
         }),

@@ -71,6 +71,7 @@ import { threadEnvironment } from "../state/threads";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { parsePersistedState, PERSISTED_STATE_KEY, useUiStateStore } from "../uiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -243,6 +244,315 @@ describe("sidebar project folder new thread", () => {
     await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
+  });
+});
+
+describe("sidebar project folder reorder", () => {
+  const dragFolderTo = async (source: HTMLElement, target: HTMLElement) => {
+    const sourceRect = source.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const startX = sourceRect.left + sourceRect.width / 2;
+    const startY = sourceRect.top + sourceRect.height / 2;
+    const endX = targetRect.left + targetRect.width / 2;
+    const endY = targetRect.top + targetRect.height / 2;
+    await act(() => {
+      source.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          button: 0,
+          buttons: 1,
+          pointerId: 1,
+          clientX: startX,
+          clientY: startY,
+        }),
+      );
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          buttons: 1,
+          pointerId: 1,
+          clientX: startX,
+          clientY: startY + (endY >= startY ? 10 : -10),
+        }),
+      );
+    });
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          buttons: 1,
+          pointerId: 1,
+          clientX: endX,
+          clientY: endY,
+        }),
+      );
+    });
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          button: 0,
+          buttons: 0,
+          pointerId: 1,
+          clientX: endX,
+          clientY: endY,
+        }),
+      );
+      // Real browsers dispatch click after pointerup on the same button; drag must suppress it.
+      source.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+  };
+
+  it("drags a grouped project folder without collapsing, switches to manual order, preserves hidden projects, and supports keyboard reorder", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    const previousUiState = useUiStateStore.getState();
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      useUiStateStore.setState(previousUiState, true);
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarProjectSortOrder: "updated_at",
+    });
+    useUiStateStore.setState({
+      ...previousUiState,
+      projectOrder: [],
+      projectExpandedById: {},
+      sidebarProjectScopeKeys: [],
+    });
+
+    const primary = EnvironmentId.make("local");
+    const dev1 = EnvironmentId.make("dev1");
+    const alphaRepo = {
+      canonicalKey: "github.com/acme/alpha",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/alpha.git",
+      },
+      displayName: "acme/alpha",
+    };
+    const alphaLocal = {
+      ...project("alpha-local"),
+      title: "Alpha",
+      repositoryIdentity: alphaRepo,
+    };
+    const alphaRemote = {
+      ...project("alpha-remote"),
+      environmentId: dev1,
+      title: "Alpha",
+      repositoryIdentity: alphaRepo,
+    };
+    const hidden = {
+      ...project("hidden"),
+      title: "Hidden",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+    };
+    const beta = { ...project("beta"), title: "Beta" };
+    const gamma = { ...project("gamma"), title: "Gamma" };
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary, dev1]);
+    vi.mocked(useProjects).mockReturnValue([alphaLocal, alphaRemote, hidden, beta, gamma]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: primary,
+        id: ThreadId.make("t-alpha"),
+        projectId: alphaLocal.id,
+        title: "Alpha work",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      }),
+      makeThreadFixture({
+        environmentId: primary,
+        id: ThreadId.make("t-beta"),
+        projectId: beta.id,
+        title: "Beta work",
+        updatedAt: "2026-01-04T00:00:00.000Z",
+      }),
+      makeThreadFixture({
+        environmentId: primary,
+        id: ThreadId.make("t-gamma"),
+        projectId: gamma.id,
+        title: "Gamma work",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      }),
+    ]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const folderLabels = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          '[data-testid="sidebar-project-folder"] > button[data-sidebar-row] > span.flex-1',
+        ),
+      ).map((span) => span.textContent?.trim() ?? "");
+
+    await vi.waitFor(() => expect(folderLabels()).toEqual(["Alpha", "Beta", "Gamma"]));
+
+    const alphaButton = screen
+      .getByRole("button", { name: "Alpha", exact: true })
+      .element() as HTMLElement;
+    const gammaButton = screen
+      .getByRole("button", { name: "Gamma", exact: true })
+      .element() as HTMLElement;
+    expect(alphaButton.getAttribute("aria-expanded")).toBe("true");
+
+    await dragFolderTo(alphaButton, gammaButton);
+
+    await vi.waitFor(() => expect(folderLabels()).toEqual(["Beta", "Gamma", "Alpha"]));
+    expect(
+      screen
+        .getByRole("button", { name: "Alpha", exact: true })
+        .element()
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(getClientSettings().sidebarProjectSortOrder).toBe("manual");
+    expect(useUiStateStore.getState().projectOrder).toEqual([
+      "local:/projects/beta",
+      "local:/projects/hidden",
+      "local:/projects/gamma",
+      "local:/projects/alpha-local",
+      "dev1:/projects/alpha-remote",
+    ]);
+
+    // Keyboard Alt+ArrowUp reorders the focused folder back above Gamma.
+    const movedAlphaButton = screen
+      .getByRole("button", { name: "Alpha", exact: true })
+      .element() as HTMLElement;
+    movedAlphaButton.focus();
+    await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    await vi.waitFor(() => expect(folderLabels()).toEqual(["Beta", "Alpha", "Gamma"]));
+
+    // Plain click still collapses the folder (showing its hidden thread count in the header).
+    await userEvent.click(screen.getByRole("button", { name: "Alpha", exact: true }));
+    expect(movedAlphaButton.getAttribute("aria-expanded")).toBe("false");
+
+    window.dispatchEvent(new Event("beforeunload"));
+    const saved = parsePersistedState(JSON.parse(localStorage.getItem(PERSISTED_STATE_KEY)!));
+    expect(saved.projectOrder).toEqual(useUiStateStore.getState().projectOrder);
+    await vi.waitFor(() =>
+      expect(readBrowserClientSettings()?.sidebarProjectSortOrder).toBe("manual"),
+    );
+    await screen.unmount();
+    useUiStateStore.setState(saved);
+    __setClientSettingsForTests(readBrowserClientSettings()!);
+    await using reloaded = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    expect(
+      Array.from(
+        reloaded.container.querySelectorAll<HTMLElement>(
+          '[data-testid="sidebar-project-folder"] > button[data-sidebar-row] > span.flex-1',
+        ),
+      ).map((span) => span.textContent?.trim()),
+    ).toEqual(["Beta", "Alpha", "Gamma"]);
+    expect(
+      reloaded.container
+        .querySelector('[data-sidebar-row="folder:github.com/acme/alpha"]')!
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("keeps pinned and unpinned project tiers separate when dragging", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    const previousUiState = useUiStateStore.getState();
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      useUiStateStore.setState(previousUiState, true);
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarProjectSortOrder: "manual",
+    });
+    useUiStateStore.setState({
+      ...previousUiState,
+      projectOrder: [],
+      projectExpandedById: {},
+      sidebarProjectScopeKeys: [],
+    });
+
+    const primary = EnvironmentId.make("local");
+    const pinA = { ...project("pin-a"), title: "Pin A", pinnedAt: "2026-01-01T00:00:00.000Z" };
+    const pinB = { ...project("pin-b"), title: "Pin B", pinnedAt: "2026-01-01T00:00:00.000Z" };
+    const openA = { ...project("open-a"), title: "Open A" };
+    const openB = { ...project("open-b"), title: "Open B" };
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary]);
+    vi.mocked(useProjects).mockReturnValue([pinA, pinB, openA, openB]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: primary,
+        id: ThreadId.make("t-open-a"),
+        projectId: openA.id,
+        title: "Open A work",
+      }),
+      makeThreadFixture({
+        environmentId: primary,
+        id: ThreadId.make("t-open-b"),
+        projectId: openB.id,
+        title: "Open B work",
+      }),
+    ]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const folderLabels = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          '[data-testid="sidebar-project-folder"] > button[data-sidebar-row] > span.flex-1',
+        ),
+      ).map((span) => span.textContent?.trim() ?? "");
+
+    await vi.waitFor(() => expect(folderLabels()).toEqual(["Pin A", "Pin B", "Open A", "Open B"]));
+
+    // Dragging an unpinned folder onto a pinned folder does not cross into the pinned tier.
+    await dragFolderTo(
+      screen.getByRole("button", { name: "Open A", exact: true }).element() as HTMLElement,
+      screen.getByRole("button", { name: "Pin A", exact: true }).element() as HTMLElement,
+    );
+    expect(folderLabels()).toEqual(["Pin A", "Pin B", "Open A", "Open B"]);
+
+    // Dragging via the dedicated drag handle within the pinned tier reorders pinned folders.
+    const pinAHandle = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-project-folder"][data-project-key="local:/projects/pin-a"] [data-testid="sidebar-project-folder-drag-handle"]',
+    );
+    expect(pinAHandle).not.toBeNull();
+    await dragFolderTo(
+      pinAHandle!,
+      screen.getByRole("button", { name: "Pin B", exact: true }).element() as HTMLElement,
+    );
+    await vi.waitFor(() => expect(folderLabels()).toEqual(["Pin B", "Pin A", "Open A", "Open B"]));
   });
 });
 

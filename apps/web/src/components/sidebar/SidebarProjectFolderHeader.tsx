@@ -1,8 +1,10 @@
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, GripVerticalIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -10,10 +12,18 @@ import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import {
+  animateSidebarLayoutChanges,
+  resolveSidebarFolderDot,
+  resolveThreadLastVisitedAt,
+  sidebarFolderSortableId,
+} from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const FOLDER_SORTABLE_ENABLED = { draggable: false } as const;
+const FOLDER_SORTABLE_DISABLED = { draggable: true } as const;
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -43,8 +53,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  canReorder?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  dropIndicator?: "before" | "after" | null;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
+  onMove?: (group: SidebarProjectSnapshot, direction: "up" | "down") => void;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -53,8 +68,14 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads } = props;
+  const { group, collapsed, hiddenThreads, canReorder = false, dropIndicator = null } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
+  const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({
+      id: sidebarFolderSortableId(group.projectKey),
+      disabled: canReorder ? FOLDER_SORTABLE_ENABLED : FOLDER_SORTABLE_DISABLED,
+      animateLayoutChanges: animateSidebarLayoutChanges,
+    });
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
   const dot = hasHiddenThreads
@@ -73,14 +94,69 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
+      ref={setNodeRef}
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      data-project-key={group.projectKey}
+      data-dragging={isDragging || undefined}
+      data-drop-indicator={dropIndicator ?? undefined}
+      style={
+        transform || transition
+          ? {
+              transform: CSS.Translate.toString(transform),
+              transition,
+            }
+          : undefined
+      }
+      className={cn(
+        "group/project-folder relative mt-2 list-none first:mt-0",
+        isDragging &&
+          "z-20 rounded-(--control-radius) bg-sidebar shadow-sm ring-1 ring-sidebar-border",
+        dropIndicator &&
+          "before:pointer-events-none before:absolute before:inset-x-1 before:z-10 before:h-0.5 before:rounded-full before:bg-primary before:content-['']",
+        dropIndicator === "before" && "before:-top-px",
+        dropIndicator === "after" && "before:-bottom-px",
+      )}
     >
+      {canReorder ? (
+        <span
+          ref={setActivatorNodeRef}
+          {...listeners}
+          data-testid="sidebar-project-folder-drag-handle"
+          aria-hidden
+          className={cn(
+            "absolute inset-y-0 left-0 z-10 flex w-2.5 cursor-grab touch-none items-center justify-center text-sidebar-muted-foreground/70 opacity-0 select-none [-webkit-user-select:none] transition-opacity hover:text-sidebar-foreground active:cursor-grabbing group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100 pointer-coarse:opacity-100",
+            isDragging && "cursor-grabbing opacity-100 text-sidebar-foreground",
+          )}
+        >
+          <GripVerticalIcon className="size-3 shrink-0" />
+        </span>
+      ) : null}
       <button
         type="button"
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
+        onKeyDown={(event) => {
+          if (
+            !props.onMove ||
+            !event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          ) {
+            return;
+          }
+          if (event.key === "ArrowUp" && props.canMoveUp) {
+            event.preventDefault();
+            event.stopPropagation();
+            props.onMove(group, "up");
+          } else if (event.key === "ArrowDown" && props.canMoveDown) {
+            event.preventDefault();
+            event.stopPropagation();
+            props.onMove(group, "down");
+          }
+        }}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -89,7 +165,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        {...(canReorder ? listeners : undefined)}
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          isDragging && "cursor-grabbing",
+        )}
       >
         <ProjectFavicon
           project={group}

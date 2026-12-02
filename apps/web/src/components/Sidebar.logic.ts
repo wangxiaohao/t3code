@@ -1,3 +1,4 @@
+import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
@@ -216,6 +217,51 @@ export function resolveSidebarThreadSection(input: {
 }
 
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
+const SIDEBAR_FOLDER_SORTABLE_PREFIX = "__sidebar-folder__:";
+
+export function sidebarFolderSortableId(projectKey: string): string {
+  return `${SIDEBAR_FOLDER_SORTABLE_PREFIX}${projectKey}`;
+}
+
+export function parseSidebarFolderSortableId(id: string): string | null {
+  return id.startsWith(SIDEBAR_FOLDER_SORTABLE_PREFIX)
+    ? id.slice(SIDEBAR_FOLDER_SORTABLE_PREFIX.length)
+    : null;
+}
+
+export function canReorderSidebarProjectFolders(
+  source: { readonly pinned: boolean; readonly archived: boolean },
+  target: { readonly pinned: boolean; readonly archived: boolean },
+): boolean {
+  return source.archived === target.archived && source.pinned === target.pinned;
+}
+
+export function buildCurrentSidebarProjectOrder(
+  groups: ReadonlyArray<{
+    readonly memberProjects: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly workspaceRoot: string;
+    }>;
+  }>,
+  persistedOrder: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const order: string[] = [];
+  for (const group of groups) {
+    for (const member of group.memberProjects) {
+      const key = getProjectOrderKey(member);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      order.push(key);
+    }
+  }
+  for (const key of persistedOrder) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    order.push(key);
+  }
+  return order;
+}
 
 export type SidebarListMarker =
   | "pinned-header"

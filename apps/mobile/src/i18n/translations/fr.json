@@ -5794,7 +5794,7 @@
   "0f599478d23d645d": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
   "0ef08693f1224444": "Historique de sessions et connexion",
   "bb9866823586b67a": "Base de données d’utilisation et clé Go",
-  "8380d6f1828fe191": "Historique de conversations",
+  "44165dc6bda505af": "Historique des conversations, quota Gemini et horaires de réinitialisation via la CLI officielle",
   "1f2036cf25caaf16": "Utilisation du compte depuis Cursor",
   "51aa7700c1f967d2": "Historique de sessions",
   "91316984b6b05675": "Il reste {free} là où T3 Code conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin.",

@@ -9,7 +9,10 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   type RuntimeMode,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
+import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -139,6 +142,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
+    readonly usageAccess?: Effect.Effect<boolean>;
+    readonly checkUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -155,6 +160,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.checkUsageLimits && {
+        usageAccess: options.usageAccess ?? Effect.succeed(true),
+        checkUsageLimits: () => options.checkUsageLimits!,
+      }),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
@@ -362,6 +371,129 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  const quota = (usedPercent: number): ServerProviderUsageLimits => ({
+    checkedAt: "2026-12-02T07:00:00Z",
+    windows: [
+      {
+        id: "gemini-5h",
+        label: "Gemini 5h",
+        kind: "session",
+        usedPercent,
+        modelIds: [modelConfig.currentValue, ANTIGRAVITY_DEFAULT_MODEL],
+      },
+    ],
+  });
+  const failedQuota = {
+    checkedAt: "2026-12-02T07:01:00Z",
+    windows: [],
+    unavailable: { reason: "probeFailed" },
+  } as const;
+
+  it.effect(
+    "discards old and in-flight usage limits when an explicit account change succeeds",
+    () =>
+      Effect.gen(function* () {
+        const probe = yield* Ref.make(Effect.succeed(quota(100)));
+        const h = yield* makeHarness({ checkUsageLimits: Ref.get(probe).pipe(Effect.flatten) });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(started);
+        yield* h.provider.snapshot.refreshUsage!;
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(
+          100,
+        );
+
+        const pending = yield* Deferred.make<ServerProviderUsageLimits>();
+        const queried = yield* Deferred.make<void>();
+        yield* Ref.set(
+          probe,
+          Deferred.succeed(queried, undefined).pipe(Effect.andThen(Deferred.await(pending))),
+        );
+        const oldRefresh = yield* Effect.forkScoped(h.provider.snapshot.refreshUsage!);
+        yield* Deferred.await(queried);
+        const nextAccount = {
+          ...started,
+          initializeResult: {
+            ...initializeResult,
+            agentInfo: { ...initializeResult.agentInfo, version: "1.5.21" },
+          },
+        };
+        const publishNewAccount = yield* h.nextPublish((snapshot) => snapshot.version === "1.5.21");
+        yield* h.provider.onSessionStarted(nextAccount, undefined, { accountChanged: true });
+        expect((yield* publishNewAccount)?.usageLimits).toBeUndefined();
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* Deferred.succeed(pending, quota(73));
+        yield* Fiber.join(oldRefresh);
+
+        yield* Ref.set(probe, Effect.succeed(failedQuota));
+        yield* h.provider.snapshot.refreshUsage!;
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(failedQuota);
+      }),
+  );
+
+  it.effect("never publishes an in-flight usage value after permission is revoked", () =>
+    Effect.gen(function* () {
+      const grant = yield* Ref.make(true);
+      const usageAccess = Ref.get(grant);
+      const pending = yield* Deferred.make<ServerProviderUsageLimits>();
+      const queried = yield* Deferred.make<void>();
+      const checkUsageLimits = withUsageAccess(
+        usageAccess,
+        Deferred.succeed(queried, undefined).pipe(Effect.andThen(Deferred.await(pending))),
+      );
+      const h = yield* makeHarness({ checkUsageLimits, usageAccess });
+      yield* h.initialize;
+      yield* h.provider.onSessionStarted(started);
+      const observed = yield* h.nextPublish((snapshot) => snapshot.usageLimits !== undefined);
+      const oldRefresh = yield* Effect.forkScoped(h.provider.snapshot.refreshUsage!);
+      yield* Deferred.await(queried);
+      yield* Ref.set(grant, false);
+      yield* Deferred.succeed(pending, quota(73));
+      yield* Fiber.join(oldRefresh);
+      expect((yield* observed)?.usageLimits?.needsUsageAccess).toBe(true);
+      yield* h.provider.snapshot.refreshUsage!;
+      expect((yield* h.provider.snapshot.getSnapshot).usageLimits?.needsUsageAccess).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "keeps same-account quota and updates its scope when the default model becomes Claude",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ checkUsageLimits: Effect.succeed(quota(100)) });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(started);
+        yield* h.provider.snapshot.refreshUsage!;
+        const now = Date.parse("2026-12-02T07:01:00Z");
+        expect(
+          exhaustedUsageWindow(
+            yield* h.provider.snapshot.getSnapshot,
+            now,
+            ANTIGRAVITY_DEFAULT_MODEL,
+          )?.id,
+        ).toBe("gemini-5h");
+        const newDefault = {
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            configOptions: [
+              {
+                ...modelConfig,
+                currentValue: "claude-test",
+                options: [...modelOptions, { value: "claude-test", name: "Claude" }],
+              },
+            ],
+          },
+        };
+        const publishNewCatalog = yield* h.nextPublish((snapshot) =>
+          snapshot.models.some((model) => model.slug === "claude-test" && model.isDefault),
+        );
+        yield* h.provider.onSessionStarted(newDefault);
+        const snapshot = yield* publishNewCatalog;
+        expect(exhaustedUsageWindow(snapshot, now, ANTIGRAVITY_DEFAULT_MODEL)).toBeUndefined();
+        expect(exhaustedUsageWindow(snapshot, now, modelConfig.currentValue)?.id).toBe("gemini-5h");
+      }),
+  );
+
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });

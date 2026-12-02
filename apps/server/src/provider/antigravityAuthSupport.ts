@@ -540,7 +540,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly cwd: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
-}): AcpSessionRuntime.AcpSpawnInput {
+}): AcpSessionRuntime.AcpSpawnInput & { readonly env: NodeJS.ProcessEnv } {
   return {
     command: input.installation.executablePath,
     args: [

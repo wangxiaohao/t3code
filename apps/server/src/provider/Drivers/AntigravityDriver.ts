@@ -13,6 +13,10 @@ import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
+import {
+  makeUnavailableUsageLimits,
+  withUsageAccess,
+} from "@t3tools/provider-core/server/usageLimits";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,6 +25,7 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
 } from "@t3tools/shared/nodeRuntime";
+import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -47,6 +52,7 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import { readAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -197,6 +203,7 @@ export const AntigravityDriver: ProviderDriver<
     environment,
     enabled,
     config,
+    usageAccess = Effect.succeed(false),
   }) {
     const digest = yield* Digest.Digest;
     const random = yield* SecureRandom.SecureRandom;
@@ -222,8 +229,9 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const platform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      platform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -265,12 +273,19 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-    const rememberedMetadata =
+    const rememberedStatus =
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        ? cachedStatus
         : undefined;
+    const rememberedMetadata = rememberedStatus
+      ? {
+          version: rememberedStatus.version,
+          slashCommands: rememberedStatus.slashCommands,
+          auth: rememberedStatus.auth,
+        }
+      : undefined;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -348,7 +363,7 @@ export const AntigravityDriver: ProviderDriver<
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
-        readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+        readonly spawn: ReturnType<typeof buildAntigravityAcpSpawnInput>;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -640,8 +655,9 @@ export const AntigravityDriver: ProviderDriver<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
         "getEvents" | "drainEvents" | "setModel"
       >,
+      accountChanged = false,
     ) {
-      yield* provider.onSessionStarted(started);
+      yield* provider.onSessionStarted(started, undefined, { accountChanged });
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {
@@ -668,7 +684,7 @@ export const AntigravityDriver: ProviderDriver<
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
-      onAuthenticated: publishCatalog,
+      onAuthenticated: (started, runtime) => publishCatalog(started, runtime, true),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
@@ -745,6 +761,48 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const checkUsageLimits = Effect.fn("AntigravityDriver.checkUsageLimits")(function* (
+      models: ServerProvider["models"],
+    ) {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      // The macOS CLI and ACP share the system login. A file-backed ACP login cannot follow it.
+      if (
+        platform !== "darwin" ||
+        auth.authMethod !== "oauth-personal" ||
+        processEnvironment.AGY_ADC_AUTH
+      ) {
+        return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+      }
+      return yield* withUsageAccess(
+        usageAccess,
+        Effect.gen(function* () {
+          if (
+            yield* fileSystem.exists(
+              path.join(profileDirectory, "antigravity-acp", "acp_token.json"),
+            )
+          ) {
+            return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+          }
+          const cwd = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-quota-",
+          });
+          const { executable, spawn } = yield* prepareSpawn(cwd, processEnvironment);
+          return yield* readAntigravityUsageLimits({
+            executable: spawn.command,
+            version: executable.version,
+            cwd,
+            env: spawn.env,
+            models: models.length > 0 ? models : (rememberedStatus?.models ?? []),
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        }).pipe(
+          Effect.scoped,
+          Effect.orElseSucceed(() =>
+            makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
+          ),
+        ),
+      );
+    });
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -774,6 +832,8 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
+      checkUsageLimits,
+      usageAccess,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>

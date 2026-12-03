@@ -1224,40 +1224,6 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("removes limits when a provider publishes a signed-out snapshot", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const signOut = yield* Deferred.make<Effect.Effect<void>>();
-        const usageLimits = {
-          checkedAt: "2026-04-10T00:05:00.000Z",
-          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 42 }],
-        } as const;
-        const provider = yield* makeManagedServerProvider({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: () => false,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Effect.succeed(refreshedSnapshot),
-          checkUsageLimits: Effect.succeed(usageLimits),
-          enrichSnapshot: ({ snapshot, publishSnapshot }) =>
-            Deferred.succeed(
-              signOut,
-              publishSnapshot({ ...snapshot, auth: { status: "unauthenticated" } }),
-            ),
-          refreshOnInterval: false,
-        });
-        const publishSignedOut = yield* Deferred.await(signOut);
-        yield* provider.refreshUsage!;
-        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, usageLimits);
-        yield* publishSignedOut;
-        const snapshot = yield* provider.getSnapshot;
-        assert.strictEqual(snapshot.auth.status, "unauthenticated");
-        assert.strictEqual(snapshot.usageLimits, undefined);
-      }),
-    ).pipe(Effect.provide(layerAlwaysRunTest)),
-  );
-
   it.effect(
     "keeps versionAdvisory across re-probes while enrichment runs and clears it on version change",
     () =>

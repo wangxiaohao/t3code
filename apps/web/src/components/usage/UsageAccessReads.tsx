@@ -14,12 +14,7 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
     case "opencode":
       return <T>Reads its usage database, and its Go key to ask OpenCode for your Go limits.</T>;
     case "antigravity":
-      return (
-        <T>
-          Reads its conversation history and uses the official CLI to check your Google account's
-          model quotas and reset times.
-        </T>
-      );
+      return <T>Reads its conversation history.</T>;
     case "cursor":
       return <T>Asks Grok Build for your account's usage, using the API key you gave T3 Code.</T>;
     default:

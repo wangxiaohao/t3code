@@ -106,8 +106,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
   readonly invalidateUsageCache?: Effect.Effect<void>;
-  /** The adapter publishes its quota and its account/model scope together. */
-  readonly enrichmentOwnsUsageLimits?: boolean;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
@@ -190,11 +188,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ...nextSnapshot,
               auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
-        nextSnapshot.auth.status === "unauthenticated"
-          ? undefined
-          : input.enrichmentOwnsUsageLimits
-            ? nextSnapshot.usageLimits
-            : state.snapshot.usageLimits,
+        state.snapshot.usageLimits,
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;

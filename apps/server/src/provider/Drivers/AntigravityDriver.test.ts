@@ -26,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -103,6 +104,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     /** Provider status saved by an earlier server run. */
     readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
     readonly pathRuntime?: boolean;
+    readonly allowUsage?: boolean;
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
@@ -133,6 +135,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
       readonly agentVersion?: string;
+      readonly usageOutput?: string;
     } = {},
   ) {
     const directory = path.join(root, name);
@@ -144,6 +147,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        ...(options.usageOutput === undefined
+          ? []
+          : [
+              `if [ "$1" = --print ] && [ "$2" = /usage ]; then printf '%s\\n' ${shellQuote(options.usageOutput)}; exit 0; fi`,
+            ]),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -289,6 +297,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     instanceId,
     displayName: "Google test account",
     enabled: options.enabled ?? true,
+    usageAccess: Effect.succeed(options.allowUsage ?? false),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
@@ -372,6 +381,51 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  it.effect.skipIf(windowsHost)("reads shared personal quota without an instance token", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ allowUsage: true });
+      const pools = ["gemini", "3p"];
+      const windows = ["5h", "weekly"];
+      const buckets = pools.flatMap((pool) =>
+        windows.map((window) => ({
+          id: `${pool}-${window}`,
+          window,
+          remaining_fraction: 0.5,
+          reset_time: "2026-12-04T09:25:56Z",
+        })),
+      );
+      h.controls.selected = yield* h.makeExecutable("1.5.22", {
+        agentVersion: "1.5.22",
+        usageOutput: JSON.stringify({
+          status: "SUCCESS",
+          num_turns: 0,
+          usage: { total_tokens: 0 },
+          command: { name: "usage", data: { groups: [{ buckets }] } },
+        }),
+      });
+      expect(
+        yield* h.fs.exists(
+          h.path.join(h.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+        ),
+      ).toBe(false);
+      const result = yield* h.instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* h.refresh();
+      yield* h.instance.snapshot.refreshUsage!;
+      const { usageLimits } = Option.getOrThrow(yield* Fiber.join(result));
+      expect(usageLimits?.unavailable).toBeUndefined();
+      expect(usageLimits?.windows).toHaveLength(buckets.length);
+      expect(usageLimits?.windows).toEqual(
+        expect.arrayContaining(
+          buckets.map(({ id }) => expect.objectContaining({ id, usedPercent: 50 })),
+        ),
+      );
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin")),
+  );
+
   it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
     Effect.gen(function* () {
       const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>

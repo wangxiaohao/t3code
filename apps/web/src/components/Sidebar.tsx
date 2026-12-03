@@ -2210,13 +2210,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     .join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
   const [sidebarListItemsKeyState, setSidebarListItemsKeyState] = useState(sidebarListItemsKey);
-  let sidebarListItems = sidebarListItemsState;
-  if (sidebarListItemsKeyState !== sidebarListItemsKey) {
+  const listOrderChanged = sidebarListItemsKeyState !== sidebarListItemsKey;
+  if (listOrderChanged) {
     setSidebarListItemsKeyState(sidebarListItemsKey);
     setSidebarListItems(sidebarListItemsFresh);
-    // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
-    sidebarListItems = sidebarListItemsFresh;
   }
+  // Use the new order for this render and let the compiler keep sortable IDs stable across route switches.
+  const sidebarListItems = listOrderChanged ? sidebarListItemsFresh : sidebarListItemsState;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (

@@ -22117,5 +22117,6 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "e70b908827a7c53f": [["title"], " flyttades till position ", ["position"], " av ", ["count"]]
 }

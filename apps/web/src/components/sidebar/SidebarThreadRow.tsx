@@ -51,6 +51,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  GripVerticalIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
@@ -667,6 +668,8 @@ type SidebarThreadRowProps = {
   pinningSupported: boolean;
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
+  dropIndicator?: "before" | "after" | null;
+  onMoveWithinProject?: ((threadKey: string, direction: "up" | "down") => boolean) | undefined;
   dropVerb: SidebarDropVerb | null;
   dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
@@ -1030,6 +1033,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
+    if (
+      !isRenaming &&
+      props.sortable?.listeners &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      props.onMoveWithinProject?.(threadKey, event.key === "ArrowUp" ? "up" : "down")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (
       event.key === "F2" &&
       !isRenaming &&
@@ -1742,15 +1760,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         : [];
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const showDragHandle = props.onMoveWithinProject !== undefined && sortable?.listeners;
     return (
       <li
         data-thread-item={threadKey}
+        data-drop-indicator={props.dropIndicator ?? undefined}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
+          (showDragHandle || props.dropIndicator) && "group/thread-folder relative",
+          props.dropIndicator &&
+            "before:pointer-events-none before:absolute before:inset-x-3 before:z-10 before:h-0.5 before:rounded-full before:bg-primary before:content-[''] forced-colors:before:bg-[Highlight]",
+          props.dropIndicator === "before" && "before:top-0",
+          props.dropIndicator === "after" && "before:bottom-0",
         )}
       >
         <ThreadHoverCardTrigger
@@ -1765,6 +1790,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
+              aria-keyshortcuts={showDragHandle ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
@@ -1978,6 +2004,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {showDragHandle ? (
+          <span
+            aria-hidden
+            className={cn(
+              "absolute inset-y-0 start-3 z-10 flex w-5 cursor-grab touch-none items-center justify-center text-sidebar-muted-foreground/70 opacity-0 select-none [-webkit-user-select:none] transition-opacity hover:text-sidebar-foreground active:cursor-grabbing group-hover/thread-folder:opacity-100 group-focus-within/thread-folder:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none",
+              sortable.isDragging && "cursor-grabbing opacity-100 text-sidebar-foreground",
+            )}
+          >
+            <GripVerticalIcon className="size-3 shrink-0" />
+          </span>
+        ) : null}
       </li>
     );
   }

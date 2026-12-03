@@ -248,7 +248,7 @@ describe("sidebar project folder new thread", () => {
 });
 
 describe("sidebar project folder reorder", () => {
-  const dragFolderTo = async (source: HTMLElement, target: HTMLElement) => {
+  const dragRowTo = async (source: HTMLElement, target: HTMLElement) => {
     const sourceRect = source.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
     const startX = sourceRect.left + sourceRect.width / 2;
@@ -415,7 +415,7 @@ describe("sidebar project folder reorder", () => {
       .element() as HTMLElement;
     expect(alphaButton.getAttribute("aria-expanded")).toBe("true");
 
-    await dragFolderTo(alphaButton, gammaButton);
+    await dragRowTo(alphaButton, gammaButton);
 
     await vi.waitFor(() => expect(folderLabels()).toEqual(["Beta", "Gamma", "Alpha"]));
     expect(
@@ -537,7 +537,7 @@ describe("sidebar project folder reorder", () => {
     await vi.waitFor(() => expect(folderLabels()).toEqual(["Pin A", "Pin B", "Open A", "Open B"]));
 
     // Dragging an unpinned folder onto a pinned folder does not cross into the pinned tier.
-    await dragFolderTo(
+    await dragRowTo(
       screen.getByRole("button", { name: "Open A", exact: true }).element() as HTMLElement,
       screen.getByRole("button", { name: "Pin A", exact: true }).element() as HTMLElement,
     );
@@ -548,11 +548,105 @@ describe("sidebar project folder reorder", () => {
       '[data-testid="sidebar-project-folder"][data-project-key="local:/projects/pin-a"] [data-testid="sidebar-project-folder-drag-handle"]',
     );
     expect(pinAHandle).not.toBeNull();
-    await dragFolderTo(
+    await dragRowTo(
       pinAHandle!,
       screen.getByRole("button", { name: "Pin B", exact: true }).element() as HTMLElement,
     );
     await vi.waitFor(() => expect(folderLabels()).toEqual(["Pin B", "Pin A", "Open A", "Open B"]));
+  });
+
+  it("reorders threads within a folder, preserves its hidden tail, and restores the order on remount", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    const previousUiState = useUiStateStore.getState();
+    const storageKey = "t3code:sidebar:project-thread-order";
+    const previousOrder = localStorage.getItem(storageKey);
+    localStorage.removeItem(storageKey);
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      useUiStateStore.setState(previousUiState, true);
+      if (previousOrder === null) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, previousOrder);
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarProjectSortOrder: "updated_at",
+    });
+    useUiStateStore.setState({ projectExpandedById: {}, sidebarProjectScopeKeys: [] });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const primary = alpha.environmentId;
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary]);
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      ...Array.from({ length: 7 }, (_, index) => ({
+        ...threadShell(alpha.id, index),
+        createdAt: `2026-01-0${7 - index}T00:00:00.000Z`,
+      })),
+      threadShell(beta.id, 7),
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [primary, { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig],
+      ]),
+    );
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    const show = vi.fn().mockResolvedValue("move-up");
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+
+    const renderSidebar = () =>
+      render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+    const orderIn = (container: HTMLElement, name: "alpha" | "beta") =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          `[data-testid="sidebar-row-folder"][data-sidebar-parent="folder:local:/projects/${name}"]`,
+        ),
+      ).map((row) => row.dataset.sidebarRow);
+    const keys = (...indices: number[]) => indices.map((index) => `local:thread-${index}`);
+
+    {
+      await using screen = await renderSidebar();
+      const row = (index: number) =>
+        screen.getByTestId("sidebar-row-folder").filter({ hasText: `Thread ${index}` });
+      await expect.element(row(0)).toBeVisible();
+      expect(orderIn(screen.container, "alpha")).toEqual(keys(0, 1, 2, 3, 4, 5));
+      await dragRowTo(row(0).element() as HTMLElement, row(2).element() as HTMLElement);
+      expect(orderIn(screen.container, "alpha")).toEqual(keys(1, 2, 0, 3, 4, 5));
+      expect(screen.router?.state.location.pathname).toBe("/");
+
+      await dragRowTo(row(0).element() as HTMLElement, row(7).element() as HTMLElement);
+      expect(orderIn(screen.container, "alpha")).toEqual(keys(1, 2, 0, 3, 4, 5));
+      expect(orderIn(screen.container, "beta")).toEqual(keys(7));
+
+      (row(0).element() as HTMLElement).focus();
+      await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+      expect(orderIn(screen.container, "alpha")).toEqual(keys(1, 0, 2, 3, 4, 5));
+      await expect.element(row(0)).toHaveFocus();
+
+      await row(2).click({ button: "right" });
+      await vi.waitFor(() =>
+        expect(orderIn(screen.container, "alpha")).toEqual(keys(1, 2, 0, 3, 4, 5)),
+      );
+    }
+
+    await using restored = await renderSidebar();
+    await restored.getByRole("button", { name: "Show 1 more" }).click();
+    expect(orderIn(restored.container, "alpha")).toEqual(keys(1, 2, 0, 3, 4, 5, 6));
   });
 });
 

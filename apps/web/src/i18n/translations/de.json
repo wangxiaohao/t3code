@@ -22321,5 +22321,13 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "e70b908827a7c53f": [
+    ["title"],
+    " wurde an Position ",
+    ["position"],
+    " von ",
+    ["count"],
+    " verschoben"
+  ]
 }

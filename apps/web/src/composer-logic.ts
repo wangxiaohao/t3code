@@ -2,7 +2,9 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 import type {
   AssistantCitation,
   EnvironmentId,
+  ProviderInteractionMode,
   ResolvedKeybindingsConfig,
+  ServerProvider,
 } from "@t3tools/contracts";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -24,10 +26,25 @@ import {
   type ShortcutEventLike,
   type ShortcutMatchContext,
 } from "./keybindings";
+import { DEFAULT_INTERACTION_MODE } from "./types";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | ProviderInteractionMode;
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
+
+export function parseComposerInteractionModeCommand(text: string): ProviderInteractionMode | null {
+  const command = text.trim().toLowerCase();
+  if (command === "/plan") return "plan";
+  if (command === "/default") return "default";
+  return null;
+}
+
+export function resolveComposerInteractionMode(
+  mode: ProviderInteractionMode,
+  provider: Pick<ServerProvider, "showInteractionModeToggle"> | null | undefined,
+): ProviderInteractionMode {
+  return provider?.showInteractionModeToggle === true ? mode : DEFAULT_INTERACTION_MODE;
+}
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;

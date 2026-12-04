@@ -35,6 +35,7 @@ import type {
   ChatFileAttachment,
   EnvironmentId,
   ModelSelection,
+  ProviderInteractionMode,
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -95,7 +96,9 @@ import {
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
+  parseComposerInteractionModeCommand,
   replaceTextRange,
+  resolveComposerInteractionMode,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
@@ -263,7 +266,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { BuildingIcon, ListChecksIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -399,6 +402,7 @@ export interface ChatComposerHandle {
     environmentContexts: EnvironmentContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
+    interactionMode: ProviderInteractionMode;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
@@ -465,6 +469,8 @@ export interface ChatComposerProps {
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
+  interactionMode: ProviderInteractionMode;
+  onInteractionModeChange: (mode: ProviderInteractionMode) => void;
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
@@ -1100,6 +1106,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const supportsInteractionMode =
+    multipleModelSelections === null
+      ? selectedProviderStatus?.showInteractionModeToggle === true
+      : multipleModelSelections.some(
+          (selection) =>
+            providerStatuses.find(({ instanceId }) => instanceId === selection.instanceId)
+              ?.showInteractionModeToggle === true,
+        );
+  const interactionModeCommandsAvailable =
+    supportsInteractionMode &&
+    canOperateThread &&
+    !activePendingProgress &&
+    !isEditingQueuedMessage;
+  const effectiveInteractionMode = resolveComposerInteractionMode(
+    props.interactionMode,
+    selectedProviderStatus,
+  );
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -1297,6 +1320,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    interactionModeCommandsAvailable,
     compactSlashCommandAvailable,
     selectedProvider,
     selectedProviderSkills,
@@ -2195,6 +2219,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
+      if (item.command === "plan" || item.command === "default") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          props.onInteractionModeChange(item.command);
+        }
+        return;
+      }
       if (item.command === "side" || item.command === "btw") {
         if (props.sideChatDisabledReason) return;
         const applied = applyPromptReplacement(
@@ -2463,6 +2497,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
       return false;
+    }
+    const interactionModeCommand = interactionModeCommandsAvailable
+      ? parseComposerInteractionModeCommand(promptRef.current)
+      : null;
+    if (interactionModeCommand !== null) {
+      event?.preventDefault();
+      const snapshot = readComposerSnapshot();
+      const applied = applyPromptReplacement(0, snapshot.value.length, "", {
+        expectedText: promptRef.current,
+      });
+      if (applied) props.onInteractionModeChange(interactionModeCommand);
+      return applied;
     }
     if (composerSendHeld) {
       event?.preventDefault();
@@ -2899,7 +2945,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     codexFeedbackOffered &&
     holdsNoAttachedContext &&
     parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
-  const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
+  const draftRunsLocally =
+    commandRunsLocally ||
+    feedbackRunsLocally ||
+    (interactionModeCommandsAvailable && parseComposerInteractionModeCommand(prompt) !== null);
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
@@ -3748,6 +3797,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentContexts: composerEnvironmentContexts,
         selectedPromptEffort,
         selectedModelSelection,
+        interactionMode: effectiveInteractionMode,
         multipleModelSelections:
           routeKind === "draft" && multipleModelSelections !== null
             ? multipleModelSelections.map((selection) =>
@@ -3823,6 +3873,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedInstanceId,
       reportedModelSelection,
       selectedModelSelection,
+      effectiveInteractionMode,
       multipleModelSelections,
       setMultipleModelSelections,
       routeKind,
@@ -3954,6 +4005,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {supportsInteractionMode && props.interactionMode === "plan" ? (
+            <ComposerBanner.Attachment>
+              <ComposerBanner.Root variant="info">
+                <ComposerBanner.Row>
+                  <ComposerBanner.Icon>
+                    <ListChecksIcon />
+                  </ComposerBanner.Icon>
+                  <ComposerBanner.Content>
+                    <T>Plan mode</T>
+                  </ComposerBanner.Content>
+                  <ComposerBanner.Actions>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!interactionModeCommandsAvailable}
+                      onClick={() => props.onInteractionModeChange("default")}
+                    >
+                      <T>Exit Plan mode</T>
+                    </Button>
+                  </ComposerBanner.Actions>
+                </ComposerBanner.Row>
+              </ComposerBanner.Root>
+            </ComposerBanner.Attachment>
+          ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">

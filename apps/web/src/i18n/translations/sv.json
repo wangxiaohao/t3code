@@ -9142,6 +9142,8 @@
       "v": "v"
     }
   ],
+  "5f2880bcab957d87": "Planeringsläge",
+  "add24e7f19c49966": "Avsluta planeringsläget",
   "bb5a5ea74c0d66a4": "Snabb och Ultrasnabb är inte tillgängliga med den här ChatGPT-anslutningen. Använd en befintlig Codex CLI-inloggning för de hastighetsalternativ ditt konto stöder.",
   "5c0eb4217bb673bd": "Använder ChatGPT-abonnemang",
   "5ccdfad88d67abce": "Trådens sökväg",
@@ -11105,6 +11107,8 @@
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
   "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
+  "210889d0ee4cb172": "Aktivera planeringsläget",
+  "793f7b5dd54c7b50": "Avsluta planeringsläget",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
   "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",

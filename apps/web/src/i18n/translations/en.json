@@ -9043,6 +9043,8 @@
       "v": "v"
     }
   ],
+  "5f2880bcab957d87": "Plan mode",
+  "add24e7f19c49966": "Exit Plan mode",
   "bb5a5ea74c0d66a4": "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.",
   "5c0eb4217bb673bd": "Using ChatGPT plan",
   "5ccdfad88d67abce": "Thread breadcrumb",
@@ -10974,6 +10976,8 @@
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
   "9b9e4718603d7ee4": "Switch response model for this thread",
+  "210889d0ee4cb172": "Enter Plan mode",
+  "793f7b5dd54c7b50": "Exit Plan mode",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "cdba0f49a3696806": "Start a fresh session; earlier messages stay visible",

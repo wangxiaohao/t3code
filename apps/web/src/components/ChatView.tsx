@@ -175,7 +175,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
-import { composerRequiresModifier } from "../composer-logic";
+import { composerRequiresModifier, resolveComposerInteractionMode } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
@@ -744,6 +744,9 @@ export default function ChatView(props: ChatViewProps) {
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
   );
+  const composerInteractionMode = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.interactionMode ?? null,
+  );
   const composerActiveProvider = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.activeProvider ?? null,
   );
@@ -1162,6 +1165,8 @@ export default function ChatView(props: ChatViewProps) {
     composerRuntimeMode ??
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
+  const interactionMode =
+    composerInteractionMode ?? activeThread?.interactionMode ?? DEFAULT_INTERACTION_MODE;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -2173,20 +2178,47 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
+  const persistThreadInteractionMode = async (input: {
+    threadId: ThreadId;
+    interactionMode: ProviderInteractionMode;
+    createdAt: string;
+  }): Promise<AtomCommandResult<void, unknown>> => {
+    if (!serverThread || input.interactionMode === serverThread.interactionMode) {
+      return AsyncResult.success(undefined);
+    }
+    return mapAtomCommandResult(
+      await setThreadInteractionMode({ environmentId, input }),
+      () => undefined,
+    );
+  };
   const sendAppMessage = async (text: string) => {
-    if (!isServerThread || activeThreadId === null) {
+    if (!serverThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
-    const result = await startThreadTurn({
-      environmentId,
-      input: {
-        threadId: activeThreadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: "queue",
-      },
+    const mode = resolveComposerInteractionMode(
+      interactionMode,
+      providerStatuses.find(
+        (provider) => provider.instanceId === serverThread.modelSelection.instanceId,
+      ),
+    );
+    const settingsResult = await persistThreadInteractionMode({
+      threadId: activeThreadId,
+      interactionMode: mode,
+      createdAt: new Date().toISOString(),
     });
+    const result =
+      settingsResult._tag === "Failure"
+        ? settingsResult
+        : await startThreadTurn({
+            environmentId,
+            input: {
+              threadId: activeThreadId,
+              message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+              runtimeMode,
+              interactionMode: mode,
+              dispatchMode: "queue",
+            },
+          });
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
@@ -2398,20 +2430,11 @@ export default function ChatView(props: ChatViewProps) {
       }
     }
 
-    if (input.interactionMode !== serverThread.interactionMode) {
-      result = mapAtomCommandResult(
-        await setThreadInteractionMode({
-          environmentId,
-          input: {
-            threadId: input.threadId,
-            interactionMode: input.interactionMode,
-            createdAt: input.createdAt,
-          },
-        }),
-        () => undefined,
-      );
-    }
-    return result;
+    return persistThreadInteractionMode({
+      threadId: input.threadId,
+      interactionMode: input.interactionMode,
+      createdAt: input.createdAt,
+    });
   };
 
   const {
@@ -2868,6 +2891,14 @@ export default function ChatView(props: ChatViewProps) {
     pendingUserInputs.length === 0 &&
     !queuedRunEdit.isEditing;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const onInteractionModeChange = (mode: ProviderInteractionMode) => {
+    if (mode === interactionMode) return;
+    cancelHeldComposerSend(composerDraftTargetKey);
+    useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, mode);
+    if (isLocalDraftThread) setDraftThreadContext(composerDraftTarget, { interactionMode: mode });
+    scheduleComposerFocusStable();
+  };
+  const onInteractionModeChangeStable = useStableCallback(onInteractionModeChange);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
     cancelHeldComposerSend(composerDraftTargetKey);
@@ -3284,6 +3315,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailLoading,
     activeEnvironmentUnavailable,
     runtimeMode,
+    interactionMode: resolveComposerInteractionMode(interactionMode, activeProviderStatus),
     localCheckoutBranchMismatch,
     composerRef,
     persistThreadSettingsForNextTurn,
@@ -3311,6 +3343,7 @@ export default function ChatView(props: ChatViewProps) {
     knownIsGitRepo,
     phase,
     runtimeMode,
+    interactionMode,
     sendEnvMode,
     worktreeRepositories,
     startFromOrigin,
@@ -4128,6 +4161,8 @@ export default function ChatView(props: ChatViewProps) {
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
+                                interactionMode={interactionMode}
+                                onInteractionModeChange={onInteractionModeChangeStable}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}

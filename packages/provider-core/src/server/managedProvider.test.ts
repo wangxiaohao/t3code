@@ -797,7 +797,7 @@ describe("makeManagedServerProvider", () => {
           refreshOnInterval: false,
         });
         const publishSignedOut = yield* Deferred.await(signOut);
-        yield* provider.refreshUsage!;
+        yield* provider.refreshUsage!();
         assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, usageLimits);
         yield* publishSignedOut;
         const snapshot = yield* provider.getSnapshot;

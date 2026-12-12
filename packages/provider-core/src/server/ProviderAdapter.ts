@@ -215,6 +215,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     plan: OrchestrationV2PlanArtifact,
   }),
+  /** Ends a root turn. The server ends its stored provider turn too; no terminal provider_turn.updated is needed. */
   Schema.Struct({
     type: Schema.Literal("turn.terminal"),
     driver: ProviderDriverKind,
@@ -573,6 +574,8 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
+  readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
@@ -896,7 +899,14 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly awaited: boolean;
     /** Only a person can end this work, so the thread asks for input instead of showing Working. */
     readonly needsUserAction?: boolean;
-  }) => Effect.Effect<{ readonly matched: ReadonlyArray<string> }, ProviderAdapterV2Error>;
+  }) => Effect.Effect<
+    {
+      readonly matched: ReadonlyArray<string>;
+      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
+      readonly unmatchedKind?: "finished" | "never_listed";
+    },
+    ProviderAdapterV2Error
+  >;
   /**
    * Set when an awaited task holds the provider turn open, so the run stays active and the
    * thread cannot leave Working. Marks with `needsUserAction` are then refused.

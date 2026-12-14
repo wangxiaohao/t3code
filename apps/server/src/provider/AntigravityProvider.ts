@@ -232,6 +232,11 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
   { version: Schema.String, detail: Schema.String },
 ) {}
 
+type AntigravityUsageResult = ServerProviderUsageLimits & {
+  /** Present for CLI-managed reads, including when the CLI could not identify the account. */
+  readonly cliEmail?: string | undefined;
+};
+
 interface AntigravityProviderOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
@@ -239,10 +244,9 @@ interface AntigravityProviderOptions {
     EffectAcpSchema.InitializeResponse & { readonly invalidatedVersion?: string },
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
+  /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
-  readonly probeUsage?: (
-    models: ServerProvider["models"],
-  ) => Effect.Effect<ServerProviderUsageLimits>;
+  readonly probeUsage?: (models: ServerProvider["models"]) => Effect.Effect<AntigravityUsageResult>;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
   /** The signed-in Google account's email, read only with usage access. */
@@ -404,26 +408,30 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       usageRead,
       withUsageAccess(usageAccess, probeUsage(before.draft.models)).pipe(
         Effect.flatMap((probed) => withUsageAccess(usageAccess, Effect.succeed(probed))),
-        Effect.flatMap((probed) =>
+        Effect.flatMap((result: AntigravityUsageResult) =>
           SubscriptionRef.updateSome(metadata, (state) => {
             if (state.accountRevision !== before.accountRevision) return Option.none();
-            const limits = resolveUsageLimitsAfterProbe({
-              published: state.draft.usageLimits,
-              probed,
-            });
+            const { cliEmail, ...probed } = result;
+            const { draft } = state;
+            const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
+            const limits = cliRead
+              ? probed
+              : resolveUsageLimitsAfterProbe({ published: draft.usageLimits, probed });
             return Option.some({
               ...state,
+              // An older health check or session must not relabel these windows.
+              authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
               draft: {
-                ...state.draft,
+                ...draft,
+                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
                 usageLimits:
-                  limits && state.draft.models.length > 0
-                    ? scopeAntigravityUsageLimits(limits, state.draft.models)
+                  limits && draft.models.length > 0
+                    ? scopeAntigravityUsageLimits(limits, draft.models)
                     : limits,
               },
             });
           }),
         ),
-        // Enrichment cannot change published limits; a health check publishes them.
         Effect.andThen(
           Deferred.await(republish).pipe(
             Effect.flatten,
@@ -596,9 +604,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
-    const email = yield* readAccountEmail;
+    const sessionEmail = yield* readAccountEmail;
     const accountChanged =
-      session?.accountChanged === true || isOtherAccount(before.draft.auth.email, email);
+      session?.accountChanged === true || isOtherAccount(before.draft.auth.email, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -608,6 +616,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
+      const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -657,7 +666,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState;
       return [draft.supportedRuntimeModes, next] as const;
     });
-    // Only a health check publishes limits. Publish the cleared ones before any read of the new
+    // Publish the cleared limits before any read of the new
     // account, so a failed read cannot leave the previous account's windows under this address.
     // Reads wait from the moment the address is stored; a sign-out meanwhile cancels the read.
     // Forked: a health check can take 90 seconds and the session has already started.

@@ -772,6 +772,7 @@ it("shows the thread branch and machine in flat cards and folders according to i
     { router: "/settings/labs" },
   );
 
+  await userEvent.click(screen.getByRole("button", { name: "I understand" }));
   const branchSwitch = screen.getByRole("switch", { name: "Show branch name" });
   const machineSwitch = screen.getByRole("switch", { name: "Show machine name" });
   const card = (index: number) =>
@@ -1614,6 +1615,7 @@ describe("sidebar thread issue scan", () => {
       </>,
       { router: "/settings/labs" },
     );
+    await userEvent.click(screen.getByRole("button", { name: "I understand" }));
     const branchSwitch = screen.getByRole("switch", { name: "Show branch name" });
     const machineSwitch = screen.getByRole("switch", { name: "Show machine name" });
     const scanButton = screen.getByTestId("sidebar-issue-scan-" + target.id);

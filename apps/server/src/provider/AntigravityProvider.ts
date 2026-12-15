@@ -52,13 +52,15 @@ import {
 
 import { scopeAntigravityUsageLimits } from "./antigravityUsageLimits.ts";
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
-/** A second address means another sign-in, whose limits the cached windows do not describe. */
-const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
-  previous !== undefined && next !== undefined && previous !== next;
+// Never relabel existing windows when the profile gains or loses an address.
+const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
+  draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
+  (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -84,16 +86,9 @@ export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | nul
 
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   const descriptor = config
-    ? acpProviderOptionDescriptors({
-        configOptions: [{ ...config, currentValue: config.currentValue ?? "" }],
-        modeState: undefined,
-      })[0]
+    ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
     : undefined;
   if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
-  if (config?.currentValue === undefined) {
-    const { currentValue: _placeholder, ...withoutDefault } = descriptor;
-    return createModelCapabilities({ optionDescriptors: [withoutDefault] });
-  }
   return createModelCapabilities({ optionDescriptors: [descriptor] });
 }
 
@@ -131,6 +126,7 @@ export function buildAntigravityModelsFromSession(
   options?: {
     readonly defaultModel?: string | undefined;
     readonly authoritative?: boolean;
+    readonly supportsAudioInput?: boolean;
   },
 ): ReadonlyArray<ServerProviderModel> {
   const config = setup.configOptions?.find(
@@ -175,6 +171,7 @@ export function buildAntigravityModelsFromSession(
         slug: entry.value,
         name,
         isCustom: false,
+        ...(options?.supportsAudioInput ? { supportsAudioInput: true } : {}),
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
@@ -205,6 +202,18 @@ function nativeCommands(
   });
 }
 
+/** Offer a bundled skill only when agy lists it, since agy leaves most of them inactive. */
+function offeredSkills(
+  skills: ServerProvider["skills"],
+  slashCommands: ServerProvider["slashCommands"],
+): ServerProvider["skills"] {
+  return skills.filter(
+    (skill) =>
+      skill.scope !== ANTIGRAVITY_BUILTIN_SKILL_SCOPE ||
+      slashCommands.some((command) => command.name === skill.name),
+  );
+}
+
 function isMissingInstallation(
   error: EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility,
 ): boolean {
@@ -225,6 +234,7 @@ interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
   readonly accountRevision: number;
+  readonly supportsAudioInput: boolean;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -233,7 +243,7 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 ) {}
 
 type AntigravityUsageResult = ServerProviderUsageLimits & {
-  /** Present for CLI-managed reads, including when the CLI could not identify the account. */
+  /** Present on successful quota reads, even when agy could not identify the account. */
   readonly cliEmail?: string | undefined;
 };
 
@@ -323,6 +333,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     draft: initialDraft,
     authRevision: 0,
     accountRevision: 0,
+    supportsAudioInput: false,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -391,7 +402,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   let pendingAccountClears = 0;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     const probeUsage = options.probeUsage;
-    if (!probeUsage || (yield* PublishingUsage)) return;
+    if (!probeUsage) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
     if (pendingAccountClears > 0) return;
     const now = yield* Clock.currentTimeMillis;
@@ -494,7 +505,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    const accountChanged = isOtherAccount(before.draft, email);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -529,7 +540,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
           usageLimits:
-            missingInstallation || isOtherAccount(draft.auth.email, email)
+            missingInstallation ||
+            (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
               ? undefined
               : draft.usageLimits,
           ...(missingInstallation
@@ -559,7 +571,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
+    // A republish normally ends the read. If the account switched during the health
+    // check, the discarded windows belong to the old account and we need a new read.
+    const discarded =
+      accountChanged &&
+      before.draft.usageLimits?.windows.length &&
+      next.draft.auth.status !== "unauthenticated";
+    if (initialized && (discarded || !(yield* PublishingUsage))) {
+      yield* refreshUsage(!accountChanged);
+    }
     return yield* stampSnapshot(next.draft);
   });
 
@@ -595,6 +615,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     if (!settings.enabled) return;
     const authoritative = session?.resumed !== true;
+    const supportsAudioInput =
+      started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
     if (authoritative) {
       const modelSlug = sessionModelSlug(started.sessionSetupResult);
       if (modelSlug) defaultModelSlug = modelSlug;
@@ -606,7 +628,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
     const accountChanged =
-      session?.accountChanged === true || isOtherAccount(before.draft.auth.email, sessionEmail);
+      session?.accountChanged === true || isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -620,13 +642,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
+      const commands =
+        (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
+        draft.slashCommands;
       const models = buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
+        supportsAudioInput,
       });
       const next = {
         authRevision: state.authRevision + 1,
         accountRevision: state.accountRevision + Number(accountChanged),
+        supportsAudioInput,
         draft: {
           ...draft,
           installed: true,
@@ -641,12 +668,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           checkedAt: updatedAt,
           models,
           usageLimits:
-            accountChanged || !draft.usageLimits
+            accountChanged || isOtherAccount(draft, email) || !draft.usageLimits
               ? undefined
               : scopeAntigravityUsageLimits(draft.usageLimits, models),
           supportedRuntimeModes,
           supportsTextGeneration,
-          ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {
                 workspaceSnapshots: [
@@ -654,9 +680,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                   {
                     cwd,
                     checkedAt: updatedAt,
-                    slashCommands:
-                      workspace?.slashCommands ?? workspaceCommands.get(cwd) ?? draft.slashCommands,
-                    skills: skills ?? workspace?.skills ?? [],
+                    slashCommands: commands,
+                    skills: skills ? offeredSkills(skills, commands) : (workspace?.skills ?? []),
                     ...(skills ? {} : { slashCommandsPending: true }),
                   },
                 ].slice(-MAX_WORKSPACE_SNAPSHOTS),
@@ -706,14 +731,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
     observeThinkingLevels(configOptions, authoritative);
-    const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
-      defaultModel: defaultModelSlug,
-      authoritative,
-    });
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
-        return Option.none();
-      }
+      if (state.draft.auth.status !== "authenticated") return Option.none();
+      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+        defaultModel: defaultModelSlug,
+        authoritative,
+        supportsAudioInput: state.supportsAudioInput,
+      });
+      if (Equal.equals(state.draft.models, models)) return Option.none();
       const { usageLimits } = state.draft;
       return Option.some({
         ...state,
@@ -749,10 +774,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                     cwd,
                     checkedAt: updatedAt,
                     slashCommands,
-                    skills:
-                      skills ??
-                      state.draft.workspaceSnapshots?.find((entry) => entry.cwd === cwd)?.skills ??
-                      [],
+                    skills: skills
+                      ? offeredSkills(skills, slashCommands)
+                      : (state.draft.workspaceSnapshots?.find((entry) => entry.cwd === cwd)
+                          ?.skills ?? []),
                     ...(skills ? {} : { slashCommandsPending: true }),
                   },
                 ].slice(-MAX_WORKSPACE_SNAPSHOTS),
@@ -772,6 +797,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       {
         authRevision: state.authRevision + 1,
         accountRevision: state.accountRevision + 1,
+        supportsAudioInput: false,
         draft: {
           ...state.draft,
           auth: {
@@ -822,8 +848,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : Option.none(),
       );
     }
-    const resolvedSkills = skills ?? workspace?.skills ?? discoveredSkills.get(cwd) ?? [];
     const slashCommands = workspace?.slashCommands ?? workspaceCommands.get(cwd);
+    const resolvedSkills = offeredSkills(
+      skills ?? workspace?.skills ?? discoveredSkills.get(cwd) ?? [],
+      slashCommands ?? snapshot.slashCommands,
+    );
     return slashCommands
       ? { ...snapshot, slashCommands, skills: resolvedSkills }
       : { ...snapshot, skills: resolvedSkills };
@@ -841,14 +870,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         : managed.streamChanges,
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
-      refreshUsage: ({ fresh = false } = {}) =>
-        usageAccess.pipe(
-          Effect.flatMap((allowed) => {
-            if (!allowed && options.probeUsage && settings.enabled) return denyUsage;
-            if (fresh) lastUsageReadAt = undefined;
-            return managed.refreshUsage?.() ?? Effect.void;
-          }),
-        ),
+      refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
+        fresh = false,
+      }: { readonly fresh?: boolean } = {}) {
+        if (!settings.enabled || !options.probeUsage || usesCredentials) return;
+        if (!(yield* usageAccess)) return yield* denyUsage;
+        if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
+        // The managed refresh skips unsupported or missing limits, including after CLI logout.
+        const { draft } = yield* SubscriptionRef.get(metadata);
+        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+      }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,

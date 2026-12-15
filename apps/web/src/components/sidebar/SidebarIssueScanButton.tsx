@@ -4,10 +4,9 @@ import {
   type ScopedThreadRef,
   type ThreadIssueScanCandidate,
 } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { issueEnvironment } from "~/state/issues";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -22,6 +21,7 @@ import { toastManager } from "../ui/toast";
 
 export function SidebarIssueScanButton({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
+  const m = useMessages();
   const scanThread = useAtomCommand(issueEnvironment.scanThread, { reportFailure: false });
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const [scanning, setScanning] = useState(false);

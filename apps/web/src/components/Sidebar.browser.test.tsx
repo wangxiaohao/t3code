@@ -537,7 +537,7 @@ describe("sidebar project folder reorder", () => {
     // Dragging an unpinned folder onto a pinned folder does not cross into the pinned tier.
     await dragRowTo(
       screen.getByRole("button", { name: "Open A", exact: true }).element() as HTMLElement,
-      screen.getByRole("button", { name: "Pin A", exact: true }).element() as HTMLElement,
+      screen.getByRole("button", { name: "Pin A Pinned", exact: true }).element() as HTMLElement,
     );
     expect(folderLabels()).toEqual(["Pin A", "Pin B", "Open A", "Open B"]);
 
@@ -548,7 +548,7 @@ describe("sidebar project folder reorder", () => {
     expect(pinAHandle).not.toBeNull();
     await dragRowTo(
       pinAHandle!,
-      screen.getByRole("button", { name: "Pin B", exact: true }).element() as HTMLElement,
+      screen.getByRole("button", { name: "Pin B Pinned", exact: true }).element() as HTMLElement,
     );
     await vi.waitFor(() => expect(folderLabels()).toEqual(["Pin B", "Pin A", "Open A", "Open B"]));
   });
@@ -1471,6 +1471,62 @@ describe("sidebar settled pagination", () => {
     await act(() => (retryButton.element() as HTMLButtonElement).click());
     await expect.element(moreButton).toBeInTheDocument();
     expect(settledRows()).toBe(35);
+  });
+
+  // regression: #55393 one offline environment's failed page blocked revealing rows other environments already loaded
+  it("reveals loaded rows while another environment's page has failed", async () => {
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+      ...originalShelf(input),
+      isListed: () => true,
+      failed: true,
+      retry: () => {},
+    }));
+    const activeProject = project("active");
+    const threads = Array.from({ length: 70 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`settled-${String(index).padStart(2, "0")}`),
+        title: `Settled thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const settledRows = () =>
+      screen.container.querySelectorAll(
+        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+      ).length;
+    const more = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
+    await expect.poll(() => more()).not.toBeNull();
+    expect(settledRows()).toBe(10);
+
+    await act(() => more().click());
+
+    await expect.poll(settledRows).toBe(35);
   });
 });
 

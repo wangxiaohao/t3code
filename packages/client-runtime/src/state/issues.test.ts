@@ -33,6 +33,7 @@ import {
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import { runAtomCommand } from "./runtime.ts";
 
 vi.mock("./session.ts", () => {
@@ -94,7 +95,11 @@ it.effect("scanThread single-flights concurrent calls for the same thread", () =
       Effect.provideService(effect, EnvironmentSupervisor, supervisors.get(environmentId)!);
     const runtime = Atom.runtime(
       Layer.merge(
-        Layer.succeed(EnvironmentRegistry, { run } as EnvironmentRegistry["Service"]),
+        PullRequestRefreshes.layer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(EnvironmentRegistry, { run } as EnvironmentRegistry["Service"]),
+          ),
+        ),
         Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
       ),
     );

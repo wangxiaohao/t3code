@@ -1,4 +1,3 @@
-import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -6,10 +5,7 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import {
-  filterVisibleThreadListThreads,
-  type ThreadListSection,
-} from "@t3tools/client-runtime/state/thread-list";
+import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
@@ -233,33 +229,6 @@ export function canReorderSidebarProjectFolders(
   target: { readonly pinned: boolean; readonly archived: boolean },
 ): boolean {
   return source.archived === target.archived && source.pinned === target.pinned;
-}
-
-export function buildCurrentSidebarProjectOrder(
-  groups: ReadonlyArray<{
-    readonly memberProjects: ReadonlyArray<{
-      readonly environmentId: EnvironmentId;
-      readonly workspaceRoot: string;
-    }>;
-  }>,
-  persistedOrder: readonly string[],
-): string[] {
-  const seen = new Set<string>();
-  const order: string[] = [];
-  for (const group of groups) {
-    for (const member of group.memberProjects) {
-      const key = getProjectOrderKey(member);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      order.push(key);
-    }
-  }
-  for (const key of persistedOrder) {
-    if (seen.has(key)) continue;
-    seen.add(key);
-    order.push(key);
-  }
-  return order;
 }
 
 export type SidebarListMarker =
@@ -833,7 +802,7 @@ export function applySidebarThreadDrop<
       activeOrderKey: null,
       settledOverride: "settled",
       settledAt: wasSettled ? (thread.settledAt ?? now) : now,
-      unsettledAt: null,
+      unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
     };
   }
   const resumed = wasSettled
@@ -862,14 +831,6 @@ type ScopedSidebarThread = ThreadSortInput & {
   environmentId: string;
   projectId: string;
   archivedAt: string | null;
-};
-
-type LogicalSidebarProject = SidebarProject & {
-  projectKey: string;
-  memberProjectRefs: readonly {
-    environmentId: string;
-    projectId: string;
-  }[];
 };
 
 type ThreadTraversalDirection = "previous" | "next";
@@ -1534,61 +1495,6 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
       return byTimestamp || compareTies(left.project, right.project);
     })
     .map(({ project }) => project);
-}
-
-export function sortLogicalProjectsForSidebar<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread,
->(
-  projects: readonly TProject[],
-  threads: readonly TThread[],
-  sortOrder: SidebarProjectSortOrder,
-): TProject[] {
-  const groupKeyByProjectRef = new Map(
-    projects.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (projectRef) =>
-          [`${projectRef.environmentId}\0${projectRef.projectId}`, project.projectKey] as const,
-      ),
-    ),
-  );
-  const threadsByProjectKey = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null) continue;
-    const projectKey = groupKeyByProjectRef.get(`${thread.environmentId}\0${thread.projectId}`);
-    if (!projectKey) continue;
-    const existing = threadsByProjectKey.get(projectKey);
-    if (existing) {
-      existing.push(thread);
-    } else {
-      threadsByProjectKey.set(projectKey, [thread]);
-    }
-  }
-
-  return sortProjectsByActivity(
-    projects,
-    sortOrder,
-    (project) => threadsByProjectKey.get(project.projectKey) ?? [],
-    (left, right) =>
-      left.title.localeCompare(right.title) || left.projectKey.localeCompare(right.projectKey),
-  );
-}
-
-export function sortSidebarProjectGroups<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread &
-    Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
->(
-  projects: readonly TProject[],
-  threads: readonly TThread[],
-  sortOrder: SidebarProjectSortOrder,
-  delegatedUnderParent: ReadonlySet<string>,
-): TProject[] {
-  return sortLogicalProjectsForSidebar(
-    projects,
-    filterVisibleThreadListThreads(threads, { delegatedUnderParent }),
-    sortOrder,
-  );
 }
 
 export function sortScopedProjectsForSidebar<

@@ -32,7 +32,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -74,6 +74,8 @@ import {
   readAntigravityUsageLimits,
 } from "../antigravityUsageLimits.ts";
 import {
+  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+  AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
@@ -117,6 +119,7 @@ import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./Antigra
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
+const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
@@ -411,7 +414,6 @@ export const AntigravityDriver: ProviderDriver<
     config,
   }) {
     const digest = yield* Digest.Digest;
-    const random = yield* SecureRandom.SecureRandom;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -684,7 +686,14 @@ export const AntigravityDriver: ProviderDriver<
                 detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
                 cause,
               })
-            : cause,
+            : isAntigravityHelperResourceError(cause.cause)
+              ? new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  cause,
+                })
+              : cause,
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
@@ -792,7 +801,7 @@ export const AntigravityDriver: ProviderDriver<
         childProcessSpawner: spawner,
         spawn,
         profileMcpNames,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      });
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;

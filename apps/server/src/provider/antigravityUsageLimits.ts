@@ -1,10 +1,10 @@
-import {
-  ProviderDriverKind,
-  type AntigravitySettings,
-  type ServerProviderUsageLimits,
-  type ServerProviderModel,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";

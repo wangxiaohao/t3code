@@ -1,10 +1,10 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
   threadIssueKeysEqual,
   type IssueError,
-  type ThreadId,
   type ThreadIssueScanResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

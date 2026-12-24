@@ -1,11 +1,11 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
   IssueTrackerKind,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
   type ThreadIssueLink,
   type ThreadIssueScanCandidate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

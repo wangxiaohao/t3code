@@ -1,24 +1,23 @@
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  type AuthSessionState,
   IssueTrackerKind,
-  ProjectId,
-  ThreadId,
-  WS_METHODS,
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
   type IssueListResult,
   type ThreadIssueScanInput,
   type ThreadIssueScanResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 

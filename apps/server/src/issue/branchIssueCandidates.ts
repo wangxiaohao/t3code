@@ -1,4 +1,4 @@
-import { threadIssueKeyOf, type IssueTrackerKind } from "@t3tools/contracts";
+import { threadIssueKeyOf, type IssueTrackerKind } from "@t3tools/contracts/issue";
 
 export interface BranchIssueScope {
   readonly tracker: IssueTrackerKind;

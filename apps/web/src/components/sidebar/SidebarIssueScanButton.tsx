@@ -1,9 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  threadIssueKeyOf,
-  type ScopedThreadRef,
-  type ThreadIssueScanCandidate,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { threadIssueKeyOf, type ThreadIssueScanCandidate } from "@t3tools/contracts/issue";
 import { msg, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 

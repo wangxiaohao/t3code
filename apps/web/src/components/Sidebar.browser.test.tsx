@@ -16,26 +16,25 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ExecutionEnvironmentCapabilities,
+  ScopedThreadRef,
+} from "@t3tools/contracts/environment";
+import type { LocalApi } from "@t3tools/contracts/ipc";
 import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
   IssueOperationError,
   IssueTrackerKind,
-  type LocalApi,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-  RunId,
-  ThreadId,
-  type ScopedThreadRef,
-  type ExecutionEnvironmentCapabilities,
   type ThreadIssueLink,
   type ThreadIssueScanResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout, serializeSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -863,7 +862,6 @@ it("shows the thread branch and machine in flat cards and folders according to i
     { router: "/settings/labs" },
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "I understand" }));
   const branchSwitch = screen.getByRole("switch", { name: "Show branch name" });
   const machineSwitch = screen.getByRole("switch", { name: "Show machine name" });
   const card = (index: number) =>
@@ -1845,7 +1843,6 @@ describe("sidebar thread issue scan", () => {
       </>,
       { router: "/settings/labs" },
     );
-    await userEvent.click(screen.getByRole("button", { name: "I understand" }));
     const branchSwitch = screen.getByRole("switch", { name: "Show branch name" });
     const machineSwitch = screen.getByRole("switch", { name: "Show machine name" });
     const scanButton = screen.getByTestId("sidebar-issue-scan-" + target.id);

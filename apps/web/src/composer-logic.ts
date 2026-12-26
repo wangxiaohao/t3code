@@ -37,7 +37,8 @@ export type ComposerSlashCommand =
   | "btw"
   | "clear"
   | "fork"
-  | ProviderInteractionMode;
+  | ProviderInteractionMode
+  | "wrapped";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function parseComposerInteractionModeCommand(text: string): ProviderInteractionMode | null {
@@ -54,6 +55,13 @@ export function resolveComposerInteractionMode(
   return provider?.showInteractionModeToggle === true ? mode : DEFAULT_INTERACTION_MODE;
 }
 
+/** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
+export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
+  return (
+    trigger !== null && (itemCount > 0 || trigger.kind !== "path" || !/\s/u.test(trigger.query))
+  );
+}
+
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,
   trigger: ComposerTrigger | null,
@@ -64,7 +72,8 @@ export function isPathSuggestionCurrent(
     trigger?.kind === "path" &&
     searchTarget.environmentId === environmentId &&
     searchTarget.cwd === cwd &&
-    searchTarget.query === trigger.query.trim()
+    // Past a space the menu only offers names that contain the query, whichever search found them.
+    (searchTarget.query === trigger.query.trim() || /\s/u.test(trigger.query))
   );
 }
 
